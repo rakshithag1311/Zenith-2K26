@@ -1,0 +1,242 @@
+export type NavPageId =
+  | 'overview'
+  | 'feedback'
+  | 'issues'
+  | 'emerging'
+  | 'regional'
+  | 'actions'
+  | 'performance'
+  | 'settings';
+
+export type RegionId = 'all' | 'south' | 'west' | 'north' | 'east' | 'central';
+
+export type DateRangeId = '7d' | '14d' | '30d' | 'qtr';
+
+export type FeedbackChannel =
+  | 'Online Reviews'
+  | 'App Ratings'
+  | 'Staff WhatsApp Notes'
+  | 'Call Centre';
+
+export type Department =
+  | 'Store Operations'
+  | 'Supply Chain'
+  | 'Merchandising'
+  | 'Digital'
+  | 'HR';
+
+export type Severity = 'Critical' | 'High' | 'Medium' | 'Low';
+
+export type LanguageCode =
+  | 'English'
+  | 'Hinglish'
+  | 'Tamil (Transliterated)'
+  | 'Marathi (Transliterated)';
+
+export type ActionStatus =
+  | 'New'
+  | 'Under Review'
+  | 'Assigned'
+  | 'In Progress'
+  | 'Resolved'
+  | 'Rejected';
+
+export type PolicyFlag =
+  | 'Safety'
+  | 'Allergen'
+  | 'Hygiene'
+  | 'Staff Misconduct'
+  | null;
+
+export interface FeedbackEntry {
+  id: string;
+  timestamp: string;
+  date: string; // YYYY-MM-DD
+  channel: FeedbackChannel;
+  storeId: string;
+  storeName: string;
+  region: Exclude<RegionId, 'all'>;
+  language: LanguageCode;
+  originalText: string;
+  normalizedText: string;
+  issueCategory: string;
+  department: Department;
+  severity: Severity;
+  actionable: boolean;
+  verified: boolean;
+  confidence: number; // 0-100
+  sentimentScore: number; // -1 to 1
+  mergedIncidentId?: string;
+  policyFlag?: PolicyFlag;
+}
+
+export interface IssueCategory {
+  id: string;
+  name: string;
+  department: Department;
+  reports: number;
+  previousReports: number;
+  affectedStores: number;
+  severity: Severity;
+  actionabilityPct: number;
+  weeklyTrendPct: number;
+  sparkline: number[];
+  description: string;
+  sampleStoreIds: string[];
+  evidenceQuotes: {
+    storeId: string;
+    channel: FeedbackChannel;
+    quote: string;
+    normalized?: string;
+    date: string;
+  }[];
+  policyMandatoryHigh?: boolean;
+}
+
+export interface EmergingAlert {
+  id: string;
+  storeId: string;
+  storeName: string;
+  city: string;
+  region: Exclude<RegionId, 'all'>;
+  issueName: string;
+  previousWeekCount: number;
+  currentWeekCount: number;
+  increasePct: number;
+  severity: Severity;
+  status: 'Emerging' | 'Accelerating' | 'Escalated';
+  anomalyScore: number; // 0-100
+  firstDetectedDate: string;
+  estimatedRisk: 'Severe Operational Risk' | 'Regulatory & Safety Risk' | 'Revenue & Churn Risk' | 'Localized Store Risk';
+  suggestedDepartment: Department;
+  escalationRecommendation: string;
+  policyFlag: PolicyFlag;
+  dailySeries: { day: string; reports: number; baseline: number }[];
+  evidenceSnippets: {
+    channel: FeedbackChannel;
+    language: LanguageCode;
+    original: string;
+    normalized: string;
+    timestamp: string;
+  }[];
+  mergedIncidentId?: string;
+  routedActionId?: string;
+}
+
+export interface DeduplicatedCluster {
+  mergedIncidentId: string;
+  canonicalIssue: string;
+  storeId: string;
+  storeName: string;
+  region: Exclude<RegionId, 'all'>;
+  department: Department;
+  severity: Severity;
+  matchedCount: number;
+  similarityConfidence: number;
+  firstReportedAt: string;
+  lastReportedAt: string;
+  channels: FeedbackChannel[];
+  sources: {
+    id: string;
+    channel: FeedbackChannel;
+    reporterType: string;
+    language: LanguageCode;
+    originalText: string;
+    normalizedText: string;
+    timestamp: string;
+    similarityToCanonical: number;
+  }[];
+}
+
+export interface ActionItem {
+  id: string;
+  issueTitle: string;
+  description: string;
+  storeId: string;
+  storeName: string;
+  region: Exclude<RegionId, 'all'>;
+  severity: Severity;
+  department: Department;
+  assignedOwner: string;
+  escalationStatus: 'Mandatory Escalation' | 'Escalated' | 'Standard Queue' | 'Verification Hold';
+  status: ActionStatus;
+  createdAt: string;
+  updatedAt: string;
+  confidence: number;
+  verified: boolean;
+  policyFlag: PolicyFlag;
+  mergedIncidentId?: string;
+  evidenceCount: number;
+  evidenceSummary: string[];
+  recommendedAction: string;
+  reviewedBy?: string;
+}
+
+export interface RegionalTopIssue {
+  rank: number;
+  issueName: string;
+  description: string;
+  evidenceQuote: string;
+  evidenceSource: string;
+  affectedStoreIds: string[];
+  severity: Severity;
+  trendPct: number;
+  department: Department;
+  recommendedNextAction: string;
+}
+
+export interface RegionalReport {
+  regionId: Exclude<RegionId, 'all'>;
+  regionName: string;
+  regionalDirector: string;
+  activeStores: number;
+  feedbackVolume: number;
+  wowVolumePct: number;
+  sentimentIndex: number; // 0-100
+  sentimentDelta: number;
+  predictedRiskNext7d: 'Elevated' | 'Moderate' | 'Stable';
+  executiveSummary: string;
+  topIssues: RegionalTopIssue[];
+}
+
+export interface StoreMapNode {
+  storeId: string;
+  name: string;
+  city: string;
+  region: Exclude<RegionId, 'all'>;
+  x: number; // 0-100 SVG coord
+  y: number; // 0-100 SVG coord
+  feedbackCount: number;
+  sentimentScore: number; // 0-100
+  predictedRiskDelta: number; // %
+  emergingCount: number;
+  topIssue: string;
+  severity: Severity;
+}
+
+export interface SeededIncidentEval {
+  id: string;
+  incidentTitle: string;
+  storeId: string;
+  region: Exclude<RegionId, 'all'>;
+  seededDate: string;
+  detectedDate: string;
+  leadTimeDays: number;
+  channelsInjected: FeedbackChannel[];
+  channelsMatched: number;
+  dedupAccuracy: string;
+  assignedSeverity: Severity;
+  expectedSeverity: Severity;
+  policyTriggered: string;
+  outcome: 'Detected Early' | 'Detected On Time';
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  detail: string;
+  time: string;
+  severity: Severity;
+  targetPage: NavPageId;
+  unread: boolean;
+}

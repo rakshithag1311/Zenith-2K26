@@ -1,0 +1,6 @@
+{
+  "name": "PULSEIQ – Retail Intelligence Platform",
+  "description": "Enterprise retail feedback intelligence command center for multilingual sentiment analysis, store-level emerging anomaly detection, cross-channel de-duplication, regional briefs, and operational issue routing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

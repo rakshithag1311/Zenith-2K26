@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-navy-950: #070B16;
+  --color-navy-900: #0B1020;
+  --color-navy-850: #10172B;
+  --color-navy-800: #141D35;
+  --color-navy-700: #1D2847;
+  --color-violet-accent: #9275FF;
+  --color-cyan-accent: #42D9E8;
+  --color-coral-alert: #FF6B7A;
+  --color-amber-warn: #F5A623;
+  --color-emerald-ok: #34D399;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    background-color: #0B1020;
+    color: #E6ECF8;
+    font-family: var(--font-sans);
+    letter-spacing: 0.008em;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle custom dark scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #0B1020;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(146, 117, 255, 0.45);
+}
+
+/* Selective glass surface for sticky headers and drawers */
+.glass-header {
+  background: rgba(11, 16, 32, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.surface-panel {
+  background: linear-gradient(180deg, rgba(20, 29, 53, 0.86) 0%, rgba(15, 22, 41, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.surface-panel-elevated {
+  background: linear-gradient(180deg, rgba(24, 34, 62, 0.92) 0%, rgba(16, 23, 43, 0.96) 100%);
+  border: 1px solid rgba(146, 117, 255, 0.22);
+  box-shadow: 0 18px 42px -18px rgba(4, 8, 22, 0.72);
+}
+
+/* Subtle radial atmosphere for Emerging Alerts hero */
+.emerging-radar-bg {
+  background-image:
+    radial-gradient(ellipse 68% 55% at 15% 0%, rgba(255, 107, 122, 0.11), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 88% 12%, rgba(146, 117, 255, 0.12), transparent 65%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Print optimization for Regional Intelligence Report PDF Export */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-report {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+}
