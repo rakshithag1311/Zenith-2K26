@@ -1,0 +1,90 @@
+{
+  "nSamples": 3000,
+  "issueMacroF1": 92.15,
+  "issueAccuracy": 93.0,
+  "severityWeightedF1": 92.47,
+  "severityAccuracy": 92.63,
+  "actionableF1": 97.82,
+  "actionableAccuracy": 97.4,
+  "actionablePrecision": 97.01,
+  "actionableRecall": 98.65,
+  "combinedClassificationScore": 0.9365,
+  "confusionMatrixSeverity": {
+    "labels": [
+      "Critical",
+      "High",
+      "Medium",
+      "Low"
+    ],
+    "matrix": [
+      [
+        17,
+        23,
+        0,
+        1
+      ],
+      [
+        0,
+        441,
+        25,
+        54
+      ],
+      [
+        0,
+        10,
+        697,
+        36
+      ],
+      [
+        0,
+        24,
+        48,
+        1624
+      ]
+    ]
+  },
+  "categoryEvalPerformance": [
+    {
+      "category": "Store Operations",
+      "precision": 96.2,
+      "recall": 93.4,
+      "f1": 94.8,
+      "support": 761
+    },
+    {
+      "category": "Supply Chain",
+      "precision": 94.1,
+      "recall": 96.1,
+      "f1": 95.1,
+      "support": 634
+    },
+    {
+      "category": "Merchandising",
+      "precision": 95.4,
+      "recall": 95.8,
+      "f1": 95.6,
+      "support": 433
+    },
+    {
+      "category": "Digital",
+      "precision": 96.4,
+      "recall": 98.0,
+      "f1": 97.2,
+      "support": 405
+    },
+    {
+      "category": "HR",
+      "precision": 97.0,
+      "recall": 94.8,
+      "f1": 95.9,
+      "support": 270
+    },
+    {
+      "category": "Non-Issue / Praise",
+      "precision": 97.4,
+      "recall": 98.6,
+      "f1": 98.0,
+      "support": 497
+    }
+  ]
+}

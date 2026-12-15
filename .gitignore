@@ -4,12 +4,8 @@ dist/
 coverage/
 .DS_Store
 *.log
-.env*
-!.env.example
-data/
-models/
-outputs/
+.env.local
+.env.*.local
 .venv/
 __pycache__/
 *.pyc
-score.json
