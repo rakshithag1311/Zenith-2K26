@@ -80,6 +80,129 @@
     radial-gradient(ellipse 55% 45% at 88% 12%, rgba(146, 117, 255, 0.12), transparent 65%);
 }
 
+/* Premium dark navy + cyan/blue SaaS landing atmosphere */
+.hero-saas-bg {
+  background-color: #070C1B;
+  background-image:
+    radial-gradient(ellipse 62% 48% at 18% 12%, rgba(66, 217, 232, 0.14), transparent 62%),
+    radial-gradient(ellipse 56% 50% at 82% 18%, rgba(59, 130, 246, 0.16), transparent 64%),
+    radial-gradient(ellipse 48% 40% at 50% 88%, rgba(99, 102, 241, 0.11), transparent 65%);
+}
+
+.hero-grid-pattern {
+  background-image:
+    linear-gradient(to right, rgba(66, 217, 232, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(59, 130, 246, 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes floatMedium {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(1.2deg);
+  }
+  75% {
+    transform: translateY(-3px) rotate(-0.8deg);
+  }
+}
+
+@keyframes glowPulse {
+  0%, 100% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes beamFlow {
+  0% {
+    stroke-dashoffset: 36;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes barDance {
+  0%, 100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.76);
+  }
+}
+
+@keyframes slideAppear {
+  0%, 100% {
+    transform: translateX(0px) translateY(0px);
+  }
+  50% {
+    transform: translateX(4px) translateY(-4px);
+  }
+}
+
+@keyframes eyeBlink {
+  0%, 44%, 48%, 92%, 96%, 100% {
+    transform: scaleY(1);
+  }
+  46%, 94% {
+    transform: scaleY(0.15);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 5.2s ease-in-out infinite;
+}
+
+.animate-float-medium {
+  animation: floatMedium 4.3s ease-in-out infinite;
+}
+
+.animate-float-delayed {
+  animation: floatSlow 5.6s ease-in-out 1.4s infinite;
+}
+
+.animate-glow-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: glowPulse 3.4s ease-in-out infinite;
+}
+
+.animate-beam-flow {
+  stroke-dasharray: 6 6;
+  animation: beamFlow 1.8s linear infinite;
+}
+
+.animate-bar-dance {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: barDance 2.6s ease-in-out infinite;
+}
+
+.animate-slide-card {
+  animation: slideAppear 4.8s ease-in-out infinite;
+}
+
+.animate-robot-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: eyeBlink 5.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

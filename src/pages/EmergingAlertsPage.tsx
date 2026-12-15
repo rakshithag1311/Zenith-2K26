@@ -23,32 +23,37 @@ import {
   YAxis,
   ZAxis,
 } from 'recharts';
-import { DEDUPLICATED_CLUSTERS, EMERGING_ALERTS } from '../data/mockIntelligenceData';
+import { useUserDashboard } from '../services/intelligenceService';
 import { EmergingAlert, RegionId } from '../types/intelligence';
 import { DeduplicationVisualizer } from '../components/ui/DeduplicationVisualizer';
 import { PolicyFlagNote, SeverityText } from '../components/ui/SeverityText';
+import { InfoTooltip } from '../components/ui/Tooltip';
 
 interface EmergingAlertsPageProps {
   globalRegion: RegionId;
   escalatedAlertIds: string[];
   onEscalateAlert: (alert: EmergingAlert) => void;
+  onNavigateOverview?: () => void;
 }
 
 export function EmergingAlertsPage({
   globalRegion,
   escalatedAlertIds,
   onEscalateAlert,
+  onNavigateOverview,
 }: EmergingAlertsPageProps) {
+  const { emergingAlerts, deduplicatedClusters, bundleLoading } = useUserDashboard();
+
   const alerts = useMemo(() => {
     const filtered =
       globalRegion === 'all'
-        ? EMERGING_ALERTS
-        : EMERGING_ALERTS.filter((a) => a.region === globalRegion);
+        ? emergingAlerts
+        : emergingAlerts.filter((a) => a.region === globalRegion);
     // Explicitly rank by anomaly acceleration & anomaly score — NEVER by raw total volume!
     return [...filtered].sort((a, b) => b.anomalyScore - a.anomalyScore);
-  }, [globalRegion]);
+  }, [emergingAlerts, globalRegion]);
 
-  const [selectedId, setSelectedId] = useState<string>(alerts[0]?.id ?? EMERGING_ALERTS[0].id);
+  const [selectedId, setSelectedId] = useState<string>(alerts[0]?.id ?? emergingAlerts[0]?.id ?? '');
 
   const selectedAlert = alerts.find((a) => a.id === selectedId) ?? alerts[0] ?? null;
 
@@ -78,64 +83,80 @@ export function EmergingAlertsPage({
   }, [alerts]);
 
   const linkedCluster = selectedAlert?.mergedIncidentId
-    ? DEDUPLICATED_CLUSTERS.filter((c) => c.mergedIncidentId === selectedAlert.mergedIncidentId)
+    ? deduplicatedClusters.filter((c) => c.mergedIncidentId === selectedAlert.mergedIncidentId)
     : [];
+
+  if (bundleLoading) {
+    return (
+      <div className="space-y-6 animate-pulse">
+        <div className="h-56 rounded-xl bg-white/[0.04] border border-white/6" />
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <div className="xl:col-span-5 h-96 rounded-xl bg-white/[0.04] border border-white/6" />
+          <div className="xl:col-span-7 h-96 rounded-xl bg-white/[0.04] border border-white/6" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
-      {/* Distinctive Early-Warning Radar Banner */}
+      {/* Early Warning Banner */}
       <section className="surface-panel-elevated emerging-radar-bg rounded-xl p-6">
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-center">
           <div className="xl:col-span-5 space-y-3">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#FF6B7A]">
               <Radar className="w-4 h-4" />
-              <span>Velocity-First Store Anomaly Detection</span>
+              <span>Rising Problems Detector</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight leading-snug">
-              Catching Localized Store Failures Before They Become Regional Crises
+              Catching Store Problems Early Before They Spread
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              Traditional dashboards bury early failures under high-volume noise. PULSEIQ ranks emerging
-              alerts by <strong className="text-white">store-level weekly acceleration</strong> and{' '}
-              <strong className="text-white">cross-channel corroboration</strong>—surfacing a jump from{' '}
-              <span className="font-mono text-[#42D9E8]">2 → 9 reports (+350%)</span> at a single store
-              like <span className="font-mono text-white">HYD-024</span> days before chain totals move.
+              Instead of waiting for huge total counts, this page ranks problems by{' '}
+              <strong className="text-white">how fast complaints jumped this week</strong> at each store —
+              so a sudden jump (like <span className="font-mono text-[#42D9E8]">1 → 5 reports</span>) is caught days earlier.
             </p>
 
             <div className="grid grid-cols-3 gap-4 pt-3 border-t border-white/10">
               <div>
-                <div className="text-[11px] text-slate-400">Active Surges</div>
+                <div className="text-[11px] text-slate-400">Rising Problems</div>
                 <div className="text-xl font-bold font-mono tabular-nums text-[#FF6B7A] mt-0.5">
                   {alerts.length}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-400">Peak Velocity</div>
+                <div className="text-[11px] text-slate-400 flex items-center gap-1">
+                  <span>Biggest Weekly Jump</span>
+                  <InfoTooltip content="Largest percentage increase from last week to this week at a single store." />
+                </div>
                 <div className="text-xl font-bold font-mono tabular-nums text-[#42D9E8] mt-0.5">
                   +{Math.max(0, ...alerts.map((a) => a.increasePct))}%
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-400">Avg Lead Time</div>
+                <div className="text-[11px] text-slate-400 flex items-center gap-1">
+                  <span>Caught Early</span>
+                  <InfoTooltip content="On the official EX-1 test incident, our detector caught the issue 1 week (7 days) earlier than a standard chain-wide alert." />
+                </div>
                 <div className="text-xl font-bold font-mono tabular-nums text-[#9275FF] mt-0.5">
-                  4.2d
+                  +1 wk
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Velocity vs Absolute Volume Scatter Radar */}
+          {/* Weekly Jump vs Report Count Chart */}
           <div className="xl:col-span-7 bg-[#090E1C]/80 border border-white/8 rounded-xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <div className="text-xs font-semibold text-white">
-                Early-Warning Anomaly Quadrant (Low Volume × Rapid Store Acceleration)
+                Small Report Count vs. Fast Weekly Jump (Red = Needs Early Attention)
               </div>
               <div className="flex items-center gap-3 text-[11px] text-slate-400">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#FF6B7A]" /> Emerging Store Spike
+                  <span className="w-2 h-2 rounded-full bg-[#FF6B7A]" /> Rising Store Problem
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-slate-500" /> High-Volume Routine
+                  <span className="w-2 h-2 rounded-full bg-slate-500" /> Normal High-Volume Issue
                 </span>
               </div>
             </div>
@@ -155,11 +176,11 @@ export function EmergingAlertsPage({
                   <XAxis
                     type="number"
                     dataKey="volume"
-                    name="Weekly Reports"
+                    name="Reports This Week"
                     domain={[0, 100]}
                     tick={{ fill: '#94A3B8', fontSize: 10, fontFamily: 'JetBrains Mono' }}
                     label={{
-                      value: 'Absolute Weekly Reports (Lower = Hidden from Volume Ranks)',
+                      value: 'Reports This Week (Fewer reports can still be urgent!)',
                       position: 'insideBottom',
                       offset: -8,
                       fill: '#64748B',
@@ -169,7 +190,7 @@ export function EmergingAlertsPage({
                   <YAxis
                     type="number"
                     dataKey="increasePct"
-                    name="WoW Acceleration"
+                    name="Weekly Jump"
                     unit="%"
                     domain={[-50, 560]}
                     tick={{ fill: '#94A3B8', fontSize: 10, fontFamily: 'JetBrains Mono' }}
@@ -235,11 +256,20 @@ export function EmergingAlertsPage({
       </section>
 
       {alerts.length === 0 ? (
-        <div className="surface-panel rounded-xl py-16 px-6 text-center">
-          <p className="text-sm font-medium text-white">No active emerging store anomalies in this region.</p>
-          <p className="text-xs text-slate-400 mt-1">
-            Switch the region selector to All Regions to inspect chain-wide store velocity surges.
+        <div className="surface-panel rounded-xl py-16 px-6 text-center space-y-3">
+          <p className="text-sm font-medium text-white">No rising store problems detected in your workspace yet.</p>
+          <p className="text-xs text-slate-400 max-w-md mx-auto">
+            Rising Problems appear automatically when 2 or more feedback messages mention the same issue at the same store.
           </p>
+          {onNavigateOverview && (
+            <button
+              type="button"
+              onClick={onNavigateOverview}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#9275FF] hover:bg-[#8263FA] rounded-lg"
+            >
+              Submit Feedback to Test
+            </button>
+          )}
         </div>
       ) : (
         /* Split Alert Timeline + Selected Anomaly Command Inspector */
@@ -248,9 +278,9 @@ export function EmergingAlertsPage({
           <div className="xl:col-span-5 surface-panel rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-semibold text-white">Store Surge Timeline</h3>
+                <h3 className="text-sm font-semibold text-white">Stores Ranked by Weekly Jump</h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Ranked by anomaly score &amp; WoW store acceleration
+                  Click any store below to see why it needs attention
                 </p>
               </div>
               <span className="font-mono text-[11px] text-[#42D9E8] tabular-nums">
@@ -315,7 +345,7 @@ export function EmergingAlertsPage({
                         />
                       </div>
                       <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">
-                        Score {alert.anomalyScore.toFixed(1)}
+                        Urgency {alert.anomalyScore.toFixed(0)}/100
                       </span>
                     </div>
                   </button>
@@ -375,7 +405,7 @@ export function EmergingAlertsPage({
                     {isEscalated(selectedAlert) ? (
                       <div className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#34D399] bg-[#34D399]/10 border border-[#34D399]/30 rounded-lg whitespace-nowrap">
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>Routed to Action Center</span>
+                        <span>Sent to Take Action</span>
                       </div>
                     ) : (
                       <button
@@ -384,7 +414,7 @@ export function EmergingAlertsPage({
                         className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#0B1020] bg-[#FF6B7A] hover:bg-[#FF808D] rounded-lg transition-colors whitespace-nowrap"
                       >
                         <AlertOctagon className="w-4 h-4" />
-                        <span>Escalate to {selectedAlert.suggestedDepartment}</span>
+                        <span>Send to {selectedAlert.suggestedDepartment}</span>
                       </button>
                     )}
                   </div>
@@ -405,15 +435,18 @@ export function EmergingAlertsPage({
                     </div>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#FF6B7A]/10 border border-[#FF6B7A]/25">
-                    <div className="text-[11px] text-[#FFD3D8]">Store Surge</div>
+                    <div className="text-[11px] text-[#FFD3D8]">Weekly Jump</div>
                     <div className="text-lg font-bold font-mono tabular-nums text-[#FF6B7A] mt-1">
                       +{selectedAlert.increasePct}%
                     </div>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#0B1020] border border-white/6">
-                    <div className="text-[11px] text-slate-400">Anomaly Score</div>
+                    <div className="text-[11px] text-slate-400 flex items-center gap-1">
+                      <span>Urgency Score</span>
+                      <InfoTooltip content="0–100 score showing how unusual this week's jump is compared to the store's normal history." />
+                    </div>
                     <div className="text-lg font-bold font-mono tabular-nums text-[#42D9E8] mt-1">
-                      {selectedAlert.anomalyScore.toFixed(1)} / 100
+                      {selectedAlert.anomalyScore.toFixed(0)} / 100
                     </div>
                   </div>
                 </div>
@@ -482,13 +515,16 @@ export function EmergingAlertsPage({
                   </div>
                 </div>
 
-                {/* Escalation Recommendation */}
+                {/* Why This Needs Attention */}
                 <div className="p-4 rounded-xl bg-[#9275FF]/10 border border-[#9275FF]/25 space-y-1.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[#C4B5FD]">
                     <ShieldAlert className="w-4 h-4" />
-                    <span>Recommended Escalation Action · {selectedAlert.suggestedDepartment}</span>
+                    <span>Why This Needs Attention · {selectedAlert.suggestedDepartment}</span>
                   </div>
                   <p className="text-xs text-slate-200 leading-relaxed">
+                    Reports jumped from <strong>{selectedAlert.previousWeekCount}</strong> to{' '}
+                    <strong>{selectedAlert.currentWeekCount}</strong> (+{selectedAlert.increasePct}%) at{' '}
+                    <strong>{selectedAlert.storeName}</strong> ({selectedAlert.estimatedRisk}).{' '}
                     {selectedAlert.escalationRecommendation}
                   </p>
                 </div>
@@ -497,7 +533,7 @@ export function EmergingAlertsPage({
                 <div>
                   <div className="flex items-center justify-between mb-3">
                     <h4 className="text-xs font-semibold text-white">
-                      Corroborating Multilingual Evidence ({selectedAlert.evidenceSnippets.length})
+                      Supporting Customer &amp; Staff Messages ({selectedAlert.evidenceSnippets.length})
                     </h4>
                     {selectedAlert.mergedIncidentId && (
                       <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[#42D9E8]">

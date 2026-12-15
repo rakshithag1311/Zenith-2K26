@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+data/
+models/
+outputs/
+.venv/
+__pycache__/
+*.pyc
+score.json

@@ -196,6 +196,12 @@ export interface RegionalReport {
   sentimentDelta: number;
   predictedRiskNext7d: 'Elevated' | 'Moderate' | 'Stable';
   executiveSummary: string;
+  weeklyTrend?: {
+    week: string;
+    feedback: number;
+    problems: number;
+    urgent: number;
+  }[];
   topIssues: RegionalTopIssue[];
 }
 

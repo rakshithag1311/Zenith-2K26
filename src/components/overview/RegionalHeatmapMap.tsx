@@ -1,6 +1,6 @@
 import { ArrowUpRight, Flame, MapPin, TrendingUp } from 'lucide-react';
 import { useState } from 'react';
-import { REGIONAL_SENTIMENT_HEATMAP, STORE_MAP_NODES } from '../../data/mockIntelligenceData';
+import { useSharedRegionalReports } from '../../services/intelligenceService';
 import { RegionId, StoreMapNode } from '../../types/intelligence';
 import { SeverityText } from '../ui/SeverityText';
 
@@ -25,9 +25,10 @@ export function RegionalHeatmapMap({
   onSelectRegion,
   onNavigateToEmerging,
 }: RegionalHeatmapMapProps) {
+  const { storeMapNodes, regionalHeatmap, loading } = useSharedRegionalReports();
   const [viewMode, setViewMode] = useState<'heatmap' | 'map'>('heatmap');
   const [metricMode, setMetricMode] = useState<MatrixMetricMode>('riskScore');
-  const [selectedStore, setSelectedStore] = useState<StoreMapNode>(STORE_MAP_NODES[0]);
+  const [pickedStore, setSelectedStore] = useState<StoreMapNode | null>(null);
   const [hoveredCell, setHoveredCell] = useState<{
     theme: string;
     regionLabel: string;
@@ -37,10 +38,22 @@ export function RegionalHeatmapMap({
     predDelta: string;
   } | null>(null);
 
+  if (loading || storeMapNodes.length === 0) {
+    return (
+      <section className="surface-panel rounded-xl p-6 text-xs text-slate-400">
+        {loading ? 'Loading authorized store map & regional heatmap...' : 'Shared store heatmap unavailable.'}
+      </section>
+    );
+  }
+
+  const selectedStore =
+    (pickedStore ? storeMapNodes.find((s) => s.storeId === pickedStore.storeId) : undefined) ??
+    storeMapNodes[0];
+
   const visibleStores =
     selectedRegion === 'all'
-      ? STORE_MAP_NODES
-      : STORE_MAP_NODES.filter((s) => s.region === selectedRegion);
+      ? storeMapNodes
+      : storeMapNodes.filter((s) => s.region === selectedRegion);
 
   const getCellStyle = (risk: number, sentiment: number, mode: MatrixMetricMode) => {
     if (mode === 'sentiment') {
@@ -158,7 +171,7 @@ export function RegionalHeatmapMap({
                 </tr>
               </thead>
               <tbody>
-                {REGIONAL_SENTIMENT_HEATMAP.map((row) => (
+                {regionalHeatmap.map((row) => (
                   <tr key={row.theme}>
                     <td className="py-1 pl-2 pr-3">
                       <div className="text-xs font-medium text-slate-100">{row.theme}</div>

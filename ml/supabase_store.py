@@ -1,0 +1,303 @@
+"""Supabase REST client helper for FastAPI backend.
+
+Strictly respects Row Level Security (RLS) AND enforces server-side user_id
+filtering from the verified Supabase JWT (`GET /auth/v1/user`). Never reads
+or uses any service_role or secret keys, and never trusts client-supplied user IDs.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_env_file() -> Dict[str, str]:
+    """Read key=value pairs from project .env without external dependencies."""
+    env_path = ROOT / ".env"
+    values: Dict[str, str] = {}
+    if not env_path.exists():
+        return values
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
+def get_supabase_config() -> Tuple[str, str]:
+    """Return (supabase_url, supabase_anon_key) from env or .env."""
+    file_env = _load_env_file()
+    url = (
+        os.getenv("SUPABASE_URL")
+        or os.getenv("VITE_SUPABASE_URL")
+        or file_env.get("SUPABASE_URL")
+        or file_env.get("VITE_SUPABASE_URL")
+        or ""
+    ).rstrip("/")
+    if url.endswith("/rest/v1"):
+        url = url[: -len("/rest/v1")]
+
+    anon_key = (
+        os.getenv("SUPABASE_ANON_KEY")
+        or os.getenv("VITE_SUPABASE_ANON_KEY")
+        or file_env.get("SUPABASE_ANON_KEY")
+        or file_env.get("VITE_SUPABASE_ANON_KEY")
+        or ""
+    )
+    return url, anon_key
+
+
+class SupabaseRLSBlockedError(RuntimeError):
+    """Raised when Supabase rejects a request due to auth, RLS, or schema rules."""
+
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _request_json(
+    full_url: str,
+    anon_key: str,
+    access_token: Optional[str] = None,
+    method: str = "GET",
+    payload: Any = None,
+    extra_headers: Optional[Dict[str, str]] = None,
+) -> Any:
+    headers = {
+        "apikey": anon_key,
+        "Content-Type": "application/json",
+    }
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
+    if extra_headers:
+        headers.update(extra_headers)
+
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(full_url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            body = resp.read().decode("utf-8").strip()
+            return json.loads(body) if body else None
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        raise SupabaseRLSBlockedError(exc.code, f"Supabase HTTP {exc.code}: {err_body}") from exc
+
+
+def verify_user_jwt(access_token: str) -> Dict[str, Any]:
+    """Verify the user's Supabase JWT via /auth/v1/user and return the user object."""
+    url, anon_key = get_supabase_config()
+    if not url or not anon_key:
+        raise SupabaseRLSBlockedError(503, "Supabase URL or anon key is missing in .env.")
+    user = _request_json(f"{url}/auth/v1/user", anon_key, access_token=access_token, method="GET")
+    if not isinstance(user, dict) or not user.get("id"):
+        raise SupabaseRLSBlockedError(401, "Invalid or expired Supabase user session.")
+    return user
+
+
+def upsert_profile(access_token: str, user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Ensure a row exists in `profiles` (id, full_name, email, avatar_url) for verified user."""
+    url, anon_key = get_supabase_config()
+    meta = user.get("user_metadata") or {}
+    email = user.get("email") or ""
+    full_name = (meta.get("full_name") or meta.get("name") or email.split("@")[0] or "PULSEIQ User").strip()
+    avatar_url = meta.get("avatar_url") or meta.get("picture") or None
+
+    row = {
+        "id": user["id"],
+        "full_name": full_name,
+        "email": email,
+        "avatar_url": avatar_url,
+    }
+    res = _request_json(
+        f"{url}/rest/v1/profiles?on_conflict=id",
+        anon_key,
+        access_token=access_token,
+        method="POST",
+        payload=row,
+        extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+    )
+    return res[0] if isinstance(res, list) and res else res
+
+
+def save_feedback_prediction_and_action(
+    access_token: str,
+    user_id: str,
+    feedback_text: str,
+    source: str,
+    store_id: Optional[str],
+    region: Optional[str],
+    issue_type: str,
+    severity: str,
+    actionable: int,
+    department: str,
+    confidence: float,
+    action_description: str,
+) -> Dict[str, Any]:
+    """Save feedback_records -> ml_predictions -> action_items under verified user_id."""
+    url, anon_key = get_supabase_config()
+
+    fb_rows = _request_json(
+        f"{url}/rest/v1/feedback_records",
+        anon_key,
+        access_token=access_token,
+        method="POST",
+        payload={
+            "user_id": user_id,
+            "feedback_text": feedback_text,
+            "source": source,
+            "store_id": store_id,
+            "region": region,
+        },
+        extra_headers={"Prefer": "return=representation"},
+    )
+    fb_row = fb_rows[0] if isinstance(fb_rows, list) and fb_rows else fb_rows
+    feedback_id = fb_row["id"]
+
+    pred_payload: Dict[str, Any] = {
+        "feedback_id": feedback_id,
+        "issue_type": issue_type,
+        "severity": severity,
+        "actionable": bool(actionable == 1),
+        "department": department,
+        "confidence": confidence,
+    }
+    try:
+        pred_rows = _request_json(
+            f"{url}/rest/v1/ml_predictions",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload=pred_payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+    except SupabaseRLSBlockedError as exc:
+        if exc.status_code == 400 and "invalid input syntax for type integer" in str(exc).lower():
+            pred_payload["actionable"] = int(actionable)
+            pred_rows = _request_json(
+                f"{url}/rest/v1/ml_predictions",
+                anon_key,
+                access_token=access_token,
+                method="POST",
+                payload=pred_payload,
+                extra_headers={"Prefer": "return=representation"},
+            )
+        else:
+            raise
+
+    pred_row = pred_rows[0] if isinstance(pred_rows, list) and pred_rows else pred_rows
+    prediction_id = pred_row["id"]
+
+    action_row = None
+    if actionable == 1 or str(severity).lower() in {"high", "critical"}:
+        initial_status = "Under Review" if str(severity).lower() in {"high", "critical"} else "New"
+        act_rows = _request_json(
+            f"{url}/rest/v1/action_items",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload={
+                "prediction_id": prediction_id,
+                "action_description": action_description,
+                "assigned_department": department,
+                "status": initial_status,
+            },
+            extra_headers={"Prefer": "return=representation"},
+        )
+        action_row = act_rows[0] if isinstance(act_rows, list) and act_rows else act_rows
+
+    return {
+        "feedback_record": fb_row,
+        "ml_prediction": pred_row,
+        "action_item": action_row,
+    }
+
+
+def _in_filter(ids: List[str]) -> str:
+    quoted = ",".join(urllib.parse.quote(str(x), safe="") for x in ids)
+    return f"in.({quoted})"
+
+
+def fetch_user_supabase_records(access_token: str, user_id: str) -> Dict[str, List[Dict[str, Any]]]:
+    """Fetch ONLY records belonging to verified `user_id` (enforces both RLS and user_id filter)."""
+    url, anon_key = get_supabase_config()
+    uid_q = urllib.parse.quote(str(user_id), safe="")
+
+    fb_rows = _request_json(
+        f"{url}/rest/v1/feedback_records?user_id=eq.{uid_q}&select=*&order=created_at.desc&limit=500",
+        anon_key,
+        access_token=access_token,
+    ) or []
+
+    if not fb_rows:
+        return {"feedback_records": [], "ml_predictions": [], "action_items": []}
+
+    fb_ids = [str(r["id"]) for r in fb_rows if r.get("id") is not None]
+    pred_rows = (
+        _request_json(
+            f"{url}/rest/v1/ml_predictions?feedback_id={_in_filter(fb_ids)}&select=*&order=created_at.desc&limit=500",
+            anon_key,
+            access_token=access_token,
+        )
+        or []
+    )
+
+    if not pred_rows:
+        return {"feedback_records": fb_rows, "ml_predictions": [], "action_items": []}
+
+    pred_ids = [str(p["id"]) for p in pred_rows if p.get("id") is not None]
+    act_rows = (
+        _request_json(
+            f"{url}/rest/v1/action_items?prediction_id={_in_filter(pred_ids)}&select=*&order=created_at.desc&limit=500",
+            anon_key,
+            access_token=access_token,
+        )
+        or []
+    )
+
+    return {
+        "feedback_records": fb_rows,
+        "ml_predictions": pred_rows,
+        "action_items": act_rows,
+    }
+
+
+def update_action_item_status(
+    access_token: str,
+    user_id: str,
+    action_id: str,
+    status: Optional[str] = None,
+    assigned_department: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Update status / assigned_department on an `action_items` row owned by verified `user_id`."""
+    url, anon_key = get_supabase_config()
+    user_records = fetch_user_supabase_records(access_token, user_id)
+    owned_ids = {str(a["id"]) for a in user_records["action_items"] if a.get("id") is not None}
+    if str(action_id) not in owned_ids:
+        raise SupabaseRLSBlockedError(403, "Action item does not belong to the authenticated user.")
+
+    patch: Dict[str, Any] = {}
+    if status is not None:
+        patch["status"] = status
+    if assigned_department is not None:
+        patch["assigned_department"] = assigned_department
+    if not patch:
+        return None
+
+    encoded_id = urllib.parse.quote(str(action_id), safe="")
+    rows = _request_json(
+        f"{url}/rest/v1/action_items?id=eq.{encoded_id}",
+        anon_key,
+        access_token=access_token,
+        method="PATCH",
+        payload=patch,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0] if isinstance(rows, list) and rows else rows

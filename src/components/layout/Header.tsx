@@ -1,6 +1,15 @@
-import { Calendar, Download, Globe, Menu } from 'lucide-react';
-import { REGION_LABELS } from '../../data/mockIntelligenceData';
+import { Calendar, ChevronDown, Download, Globe, LogOut, Menu, Settings, User } from 'lucide-react';
+import { useState } from 'react';
 import { DateRangeId, NavPageId, RegionId } from '../../types/intelligence';
+
+const REGION_OPTIONS: Record<RegionId, string> = {
+  all: 'All Regions (60 Stores)',
+  south: 'South Region (14 Stores)',
+  west: 'West Region (13 Stores)',
+  north: 'North Region (13 Stores)',
+  east: 'East Region (9 Stores)',
+  central: 'Central Region (11 Stores)',
+};
 
 interface HeaderProps {
   activePage: NavPageId;
@@ -11,40 +20,45 @@ interface HeaderProps {
   lastUpdated: string;
   onExportReport: () => void;
   onOpenMobileMenu: () => void;
+  userName: string;
+  userEmail: string;
+  onOpenProfile: () => void;
+  onOpenSettings: () => void;
+  onLogout: () => void;
 }
 
 const PAGE_TITLES: Record<NavPageId, { title: string; subtitle: string }> = {
   overview: {
-    title: 'Good morning, Ananya',
-    subtitle: 'Weekly Intelligence Overview · Head Office Command Center',
+    title: 'Overview',
+    subtitle: 'See what customers and staff are reporting across 60 stores, test the AI live, and track key trends.',
   },
   feedback: {
-    title: 'Feedback Intelligence',
-    subtitle: 'Multilingual ingestion across Online Reviews, App Ratings, Staff WhatsApp & Call Centre',
+    title: 'Customer Feedback',
+    subtitle: 'Read real reviews, app comments, staff notes, and call transcripts with AI-predicted labels.',
   },
   issues: {
-    title: 'Issue Explorer',
-    subtitle: '28 operational issue categories mapped to store spread, severity & owning departments',
+    title: 'Problem Categories',
+    subtitle: 'Browse all 30 problem types ranked by report count, affected stores, and responsible team.',
   },
   emerging: {
-    title: 'Emerging Alerts',
-    subtitle: 'Early-warning velocity radar surfacing low-volume, high-acceleration store anomalies',
+    title: 'Rising Problems',
+    subtitle: 'Spot small store problems that are increasing quickly so teams can fix them early.',
   },
   regional: {
-    title: 'Regional Reports',
-    subtitle: 'Weekly one-page executive intelligence briefs across Indian retail regions',
+    title: 'Store Reports',
+    subtitle: 'View simple weekly summaries, top problems, affected stores, and trend charts for each region.',
   },
   actions: {
-    title: 'Action Center',
-    subtitle: 'Policy-governed issue routing, mandatory escalations & department remediation tracking',
+    title: 'Take Action',
+    subtitle: 'See problems that need fixing, which department owns each task, and what to do next.',
   },
   performance: {
-    title: 'Performance & Accuracy',
-    subtitle: 'Offline labeled evaluation benchmark vs. illustrative operational demo metrics',
+    title: 'AI Performance',
+    subtitle: 'Understand how accurate the AI is on offline tests compared to live predictions.',
   },
   settings: {
-    title: 'Settings & Configuration',
-    subtitle: 'Store master registry, taxonomy ownership, severity rules & multilingual normalization',
+    title: 'Settings',
+    subtitle: 'View all 60 stores, problem categories, safety rules, and team responsibilities.',
   },
 };
 
@@ -57,8 +71,21 @@ export function Header({
   lastUpdated,
   onExportReport,
   onOpenMobileMenu,
+  userName,
+  userEmail,
+  onOpenProfile,
+  onOpenSettings,
+  onLogout,
 }: HeaderProps) {
   const { title, subtitle } = PAGE_TITLES[activePage];
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const initials = userName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('') || 'U';
 
   return (
     <header className="sticky top-0 z-20 glass-header border-b border-white/8 no-print">
@@ -92,9 +119,9 @@ export function Header({
               onChange={(e) => onRegionChange(e.target.value as RegionId)}
               className="pl-8 pr-7 py-2 text-xs font-medium text-slate-100 bg-[#121A30] border border-white/10 hover:border-white/20 rounded-lg focus:outline-none focus:border-[#9275FF] cursor-pointer appearance-none"
             >
-              {(Object.keys(REGION_LABELS) as RegionId[]).map((key) => (
+              {(Object.keys(REGION_OPTIONS) as RegionId[]).map((key) => (
                 <option key={key} value={key} className="bg-[#0F162A] text-slate-100">
-                  {REGION_LABELS[key]}
+                  {REGION_OPTIONS[key]}
                 </option>
               ))}
             </select>
@@ -109,10 +136,10 @@ export function Header({
               onChange={(e) => onDateRangeChange(e.target.value as DateRangeId)}
               className="pl-8 pr-7 py-2 text-xs font-medium text-slate-100 bg-[#121A30] border border-white/10 hover:border-white/20 rounded-lg focus:outline-none focus:border-[#9275FF] cursor-pointer appearance-none"
             >
-              <option value="7d" className="bg-[#0F162A]">Last 7 Days (W47)</option>
+              <option value="7d" className="bg-[#0F162A]">Last 7 Days</option>
               <option value="14d" className="bg-[#0F162A]">Last 14 Days</option>
               <option value="30d" className="bg-[#0F162A]">Last 30 Days</option>
-              <option value="qtr" className="bg-[#0F162A]">Q4 FY26 Quarter</option>
+              <option value="qtr" className="bg-[#0F162A]">Last 13 Weeks (Quarter)</option>
             </select>
           </label>
 
@@ -130,6 +157,75 @@ export function Header({
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Export Report</span>
           </button>
+
+          {/* Profile Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setProfileOpen((v) => !v)}
+              aria-expanded={profileOpen}
+              aria-label="Open profile menu"
+              className="inline-flex items-center gap-2 pl-2 pr-2.5 py-1.5 rounded-lg bg-[#121A30] border border-white/10 hover:border-white/25 text-xs text-slate-100 transition-colors"
+            >
+              <span className="w-6 h-6 rounded-md bg-gradient-to-br from-[#9275FF] to-[#42D9E8] text-[#0B1020] font-bold text-[11px] flex items-center justify-center shrink-0">
+                {initials}
+              </span>
+              <span className="hidden md:inline max-w-[110px] truncate font-medium">{userName}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+
+            {profileOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setProfileOpen(false)}
+                  aria-hidden="true"
+                />
+                <div className="absolute right-0 mt-2 w-64 bg-[#121A30] border border-white/12 rounded-xl shadow-2xl z-40 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-white/8">
+                    <div className="text-xs font-semibold text-white truncate">{userName}</div>
+                    <div className="text-[11px] text-slate-400 truncate mt-0.5">{userEmail}</div>
+                  </div>
+                  <div className="p-1.5 space-y-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        onOpenProfile();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-200 hover:bg-white/6 hover:text-white text-left transition-colors"
+                    >
+                      <User className="w-3.5 h-3.5 text-[#42D9E8]" />
+                      <span>Profile</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        onOpenSettings();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-200 hover:bg-white/6 hover:text-white text-left transition-colors"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-[#9275FF]" />
+                      <span>Account Settings</span>
+                    </button>
+                    <div className="my-1 border-t border-white/8" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        onLogout();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[#FF6B7A] hover:bg-[#FF6B7A]/10 text-left transition-colors"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Logout</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </header>

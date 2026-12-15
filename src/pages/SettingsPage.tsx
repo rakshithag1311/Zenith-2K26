@@ -9,7 +9,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { useState } from 'react';
-import { ISSUE_CATEGORIES, STORE_MAP_NODES } from '../data/mockIntelligenceData';
+import { useSharedReference } from '../services/intelligenceService';
 import { Department } from '../types/intelligence';
 import { SeverityText } from '../components/ui/SeverityText';
 
@@ -35,6 +35,7 @@ const TABS: { id: SettingsTab; label: string; Icon: typeof Building2 }[] = [
 ];
 
 export function SettingsPage({ onNotify }: SettingsPageProps) {
+  const { storeMapNodes, taxonomyCategories: issueCategories } = useSharedReference();
   const [activeTab, setActiveTab] = useState<SettingsTab>('escalation');
   const [storeQuery, setStoreQuery] = useState('');
 
@@ -63,7 +64,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
     { functionName: 'HR', lead: 'Priya Malhotra', slaHours: 6, categoriesCount: 4 },
   ]);
 
-  const filteredStores = STORE_MAP_NODES.filter(
+  const filteredStores = storeMapNodes.filter(
     (s) =>
       s.storeId.toLowerCase().includes(storeQuery.toLowerCase()) ||
       s.name.toLowerCase().includes(storeQuery.toLowerCase()) ||
@@ -114,9 +115,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         <section className="surface-panel rounded-xl overflow-hidden">
           <div className="p-5 border-b border-white/8 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-white">Store Master Data Registry</h2>
+              <h2 className="text-base font-semibold text-white">Store Directory (60 Stores)</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Canonical store IDs mapped to region, city, and ingestion channel identifiers (showing 12 flagship sample records of 248).
+                All 60 real stores from store_master.csv mapped to region, city, and live feedback counts.
               </p>
             </div>
             <input
@@ -168,14 +169,14 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         <section className="surface-panel rounded-xl overflow-hidden">
           <div className="p-5 border-b border-white/8">
             <h2 className="text-base font-semibold text-white">
-              Operational Issue Taxonomy ({ISSUE_CATEGORIES.length} Categories)
+              Operational Issue Taxonomy ({issueCategories.length} Categories)
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               Structured retail issue schema linking multilingual utterances to canonical issue classes and default severity tiers.
             </p>
           </div>
           <div className="divide-y divide-white/6 max-h-[540px] overflow-y-auto">
-            {ISSUE_CATEGORIES.map((cat) => (
+            {issueCategories.map((cat) => (
               <div
                 key={cat.id}
                 className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-white/[0.02]"

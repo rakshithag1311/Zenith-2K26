@@ -7,13 +7,14 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ISSUE_CATEGORIES } from '../data/mockIntelligenceData';
+import { useUserDashboard } from '../services/intelligenceService';
 import { Department, IssueCategory, Severity } from '../types/intelligence';
 import { SeverityText } from '../components/ui/SeverityText';
 import { SlideOverDrawer } from '../components/ui/SlideOverDrawer';
 
 interface IssueExplorerPageProps {
   onRouteIssueToAction: (issue: IssueCategory) => void;
+  onNavigateOverview?: () => void;
 }
 
 const DEPARTMENTS: ('All' | Department)[] = [
@@ -61,7 +62,8 @@ function MiniSparkline({ points, positiveBad }: { points: number[]; positiveBad:
   );
 }
 
-export function IssueExplorerPage({ onRouteIssueToAction }: IssueExplorerPageProps) {
+export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: IssueExplorerPageProps) {
+  const { issueCategories, bundleLoading } = useUserDashboard();
   const [department, setDepartment] = useState<'All' | Department>('All');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortField>('reports');
@@ -79,7 +81,7 @@ export function IssueExplorerPage({ onRouteIssueToAction }: IssueExplorerPagePro
 
   const filteredIssues = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = ISSUE_CATEGORIES.filter((item) => {
+    const list = issueCategories.filter((item) => {
       if (department !== 'All' && item.department !== department) return false;
       if (!q) return true;
       return (
@@ -99,15 +101,15 @@ export function IssueExplorerPage({ onRouteIssueToAction }: IssueExplorerPagePro
       }
       return sortAsc ? diff : -diff;
     });
-  }, [department, search, sortBy, sortAsc]);
+  }, [issueCategories, department, search, sortBy, sortAsc]);
 
   const deptTotals = useMemo(() => {
-    const counts: Record<string, number> = { All: ISSUE_CATEGORIES.length };
-    ISSUE_CATEGORIES.forEach((i) => {
+    const counts: Record<string, number> = { All: issueCategories.length };
+    issueCategories.forEach((i) => {
       counts[i.department] = (counts[i.department] ?? 0) + 1;
     });
     return counts;
-  }, []);
+  }, [issueCategories]);
 
   const totalReportsInView = filteredIssues.reduce((acc, i) => acc + i.reports, 0);
   const avgActionability =
@@ -162,170 +164,150 @@ export function IssueExplorerPage({ onRouteIssueToAction }: IssueExplorerPagePro
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span>
               Showing <strong className="font-mono tabular-nums text-white">{filteredIssues.length}</strong> of{' '}
-              <span className="font-mono tabular-nums">{ISSUE_CATEGORIES.length}</span> operational categories
+              <span className="font-mono tabular-nums">{issueCategories.length}</span> problem categories
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              Combined reports:{' '}
+              Total reports:{' '}
               <strong className="font-mono tabular-nums text-[#42D9E8]">
                 {totalReportsInView.toLocaleString('en-IN')}
               </strong>
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              Mean actionability:{' '}
+              Needs action:{' '}
               <strong className="font-mono tabular-nums text-white">{avgActionability}%</strong>
             </span>
           </div>
-          <span>Click any row to inspect verbatim evidence &amp; store spread</span>
+          <span>Click any problem card to read sample messages and stores</span>
         </div>
       </section>
 
-      {/* High-Density Operational Taxonomy Data Grid */}
-      <section className="surface-panel rounded-xl overflow-hidden">
-        {filteredIssues.length === 0 ? (
-          <div className="py-16 text-center px-6">
-            <p className="text-sm font-medium text-white">No issue categories match "{search}".</p>
-            <button
-              type="button"
-              onClick={() => {
-                setSearch('');
-                setDepartment('All');
-              }}
-              className="mt-3 px-4 py-2 text-xs font-semibold text-white bg-[#9275FF] hover:bg-[#8263FA] rounded-lg"
-            >
-              Show All Categories
-            </button>
+      {/* Visual Problem Category Cards (Beginner-Friendly Grid) */}
+      <section>
+        {bundleLoading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 animate-pulse">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="h-44 rounded-xl bg-white/[0.04] border border-white/6" />
+            ))}
+          </div>
+        ) : filteredIssues.length === 0 ? (
+          <div className="surface-panel rounded-xl py-16 text-center px-6 space-y-3">
+            <p className="text-sm font-medium text-white">
+              {issueCategories.length === 0
+                ? 'No problem categories in your workspace yet.'
+                : `No problem categories match "${search}".`}
+            </p>
+            <p className="text-xs text-slate-400">
+              {issueCategories.length === 0
+                ? 'Submit your first feedback on Overview to see your own store problem categories here.'
+                : 'Try clearing your search or department filter.'}
+            </p>
+            {issueCategories.length === 0 && onNavigateOverview ? (
+              <button
+                type="button"
+                onClick={onNavigateOverview}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#9275FF] hover:bg-[#8263FA] rounded-lg"
+              >
+                Go Submit Feedback
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setDepartment('All');
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#9275FF] hover:bg-[#8263FA] rounded-lg"
+              >
+                Show All Categories
+              </button>
+            )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[900px]">
-              <thead>
-                <tr className="border-b border-white/8 text-[11px] font-medium text-slate-400 bg-[#0E1529]/70">
-                  <th className="py-3 px-5">Operational Issue Category</th>
-                  <th className="py-3 px-4">Owning Dept</th>
-                  <th className="py-3 px-4 text-right">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('reports')}
-                      className="inline-flex items-center gap-1 hover:text-white transition-colors"
-                    >
-                      <span>Reports</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th className="py-3 px-4 text-right">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('affectedStores')}
-                      className="inline-flex items-center gap-1 hover:text-white transition-colors"
-                    >
-                      <span>Stores</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th className="py-3 px-4">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('severity')}
-                      className="inline-flex items-center gap-1 hover:text-white transition-colors"
-                    >
-                      <span>Severity</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th className="py-3 px-4 text-right">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('weeklyTrendPct')}
-                      className="inline-flex items-center gap-1 hover:text-white transition-colors"
-                    >
-                      <span>Weekly Trend</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th className="py-3 px-4 text-right">
-                    <button
-                      type="button"
-                      onClick={() => toggleSort('actionabilityPct')}
-                      className="inline-flex items-center gap-1 hover:text-white transition-colors"
-                    >
-                      <span>Actionable %</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/6 text-xs">
-                {filteredIssues.map((issue) => {
-                  const isRising = issue.weeklyTrendPct > 0;
-                  return (
-                    <tr
-                      key={issue.id}
-                      onClick={() => setSelectedIssue(issue)}
-                      className="hover:bg-white/[0.03] transition-colors cursor-pointer"
-                    >
-                      <td className="py-3.5 px-5 max-w-sm">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] text-slate-500">{issue.id}</span>
-                          <span className="font-semibold text-white truncate">{issue.name}</span>
-                          {issue.policyMandatoryHigh && (
-                            <ShieldAlert
-                              className="w-3.5 h-3.5 text-[#FF6B7A] shrink-0"
-                              aria-label="Mandatory high-severity policy"
-                            />
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filteredIssues.map((issue) => {
+              const isRising = issue.weeklyTrendPct > 0;
+              return (
+                <div
+                  key={issue.id}
+                  onClick={() => setSelectedIssue(issue)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedIssue(issue);
+                    }
+                  }}
+                  className="surface-panel hover:border-[#9275FF]/45 rounded-xl p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-mono text-[#42D9E8] font-semibold">{issue.id}</span>
+                        <span className="text-slate-600">·</span>
+                        <span className="text-slate-300 font-medium">{issue.department}</span>
+                      </div>
+                      <SeverityText severity={issue.severity} />
+                    </div>
+
+                    <h3 className="text-sm font-semibold text-white mt-2 leading-snug flex items-center gap-1.5">
+                      <span>{issue.name}</span>
+                      {issue.policyMandatoryHigh && (
+                        <ShieldAlert
+                          className="w-3.5 h-3.5 text-[#FF6B7A] shrink-0"
+                          aria-label="Safety/hygiene policy active"
+                        />
+                      )}
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-1 line-clamp-2 leading-relaxed">
+                      {issue.description}
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 pt-3 border-t border-white/8">
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div>
+                        <div className="text-[11px] text-slate-400">Reports</div>
+                        <div className="font-mono tabular-nums font-bold text-white mt-0.5">
+                          {issue.reports.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-400">Stores</div>
+                        <div className="font-mono tabular-nums font-semibold text-slate-200 mt-0.5">
+                          {issue.affectedStores}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-400">Weekly Change</div>
+                        <div
+                          className={`inline-flex items-center gap-0.5 font-mono tabular-nums font-semibold mt-0.5 ${
+                            isRising ? 'text-[#FF6B7A]' : 'text-[#34D399]'
+                          }`}
+                        >
+                          {isRising ? (
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          ) : (
+                            <ArrowDownRight className="w-3.5 h-3.5" />
                           )}
+                          {isRising ? '+' : ''}
+                          {issue.weeklyTrendPct.toFixed(1)}%
                         </div>
-                        <p className="text-[11px] text-slate-400 mt-0.5 truncate">{issue.description}</p>
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-300 whitespace-nowrap">
-                        {issue.department}
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-white">
-                        {issue.reports.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-300">
-                        {issue.affectedStores}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <SeverityText severity={issue.severity} />
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center justify-end gap-3">
-                          <MiniSparkline points={issue.sparkline} positiveBad={isRising} />
-                          <span
-                            className={`inline-flex items-center gap-0.5 font-mono tabular-nums font-semibold w-16 justify-end ${
-                              isRising ? 'text-[#FF6B7A]' : 'text-[#34D399]'
-                            }`}
-                          >
-                            {isRising ? (
-                              <ArrowUpRight className="w-3.5 h-3.5" />
-                            ) : (
-                              <ArrowDownRight className="w-3.5 h-3.5" />
-                            )}
-                            {isRising ? '+' : ''}
-                            {issue.weeklyTrendPct.toFixed(1)}%
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="inline-flex items-center gap-2 justify-end">
-                          <div className="w-14 h-1.5 bg-white/8 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-[#42D9E8] rounded-full"
-                              style={{ width: `${issue.actionabilityPct}%` }}
-                            />
-                          </div>
-                          <span className="font-mono tabular-nums text-slate-200 w-9 text-right">
-                            {issue.actionabilityPct}%
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <MiniSparkline points={issue.sparkline} positiveBad={isRising} />
+                      <span className="text-[#42D9E8] font-medium">
+                        View details &amp; quotes →
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

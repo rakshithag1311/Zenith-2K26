@@ -8,7 +8,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { DEDUPLICATED_CLUSTERS, FEEDBACK_ENTRIES } from '../data/mockIntelligenceData';
+import { useUserDashboard } from '../services/intelligenceService';
 import {
   FeedbackChannel,
   FeedbackEntry,
@@ -19,6 +19,7 @@ import {
 import { DeduplicationVisualizer } from '../components/ui/DeduplicationVisualizer';
 import { PolicyFlagNote, SeverityText } from '../components/ui/SeverityText';
 import { SlideOverDrawer } from '../components/ui/SlideOverDrawer';
+import { TestMLPredictionPanel } from '../components/overview/TestMLPredictionPanel';
 
 interface FeedbackIntelligencePageProps {
   globalRegion: RegionId;
@@ -42,7 +43,10 @@ const LANGUAGES: ('All' | LanguageCode)[] = [
 
 const SEVERITIES: ('All' | Severity)[] = ['All', 'Critical', 'High', 'Medium', 'Low'];
 
-export function FeedbackIntelligencePage({ globalRegion }: FeedbackIntelligencePageProps) {
+export function FeedbackIntelligencePage({
+  globalRegion,
+}: FeedbackIntelligencePageProps) {
+  const { feedbackEntries: allEntries, deduplicatedClusters, bundleLoading } = useUserDashboard();
   const [search, setSearch] = useState('');
   const [channelFilter, setChannelFilter] = useState<'All' | FeedbackChannel>('All');
   const [languageFilter, setLanguageFilter] = useState<'All' | LanguageCode>('All');
@@ -53,7 +57,7 @@ export function FeedbackIntelligencePage({ globalRegion }: FeedbackIntelligenceP
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return FEEDBACK_ENTRIES.filter((entry) => {
+    return allEntries.filter((entry) => {
       if (globalRegion !== 'all' && entry.region !== globalRegion) return false;
       if (channelFilter !== 'All' && entry.channel !== channelFilter) return false;
       if (languageFilter !== 'All' && entry.language !== languageFilter) return false;
@@ -71,7 +75,7 @@ export function FeedbackIntelligencePage({ globalRegion }: FeedbackIntelligenceP
         entry.language.toLowerCase().includes(q)
       );
     });
-  }, [globalRegion, channelFilter, languageFilter, severityFilter, dateFilter, search]);
+  }, [allEntries, globalRegion, channelFilter, languageFilter, severityFilter, dateFilter, search]);
 
   const resetFilters = () => {
     setSearch('');
@@ -83,51 +87,54 @@ export function FeedbackIntelligencePage({ globalRegion }: FeedbackIntelligenceP
 
   const langCounts = useMemo(() => {
     const map: Record<string, number> = {};
-    FEEDBACK_ENTRIES.forEach((f) => {
+    allEntries.forEach((f) => {
       map[f.language] = (map[f.language] ?? 0) + 1;
     });
     return map;
-  }, []);
+  }, [allEntries]);
 
   return (
     <div className="space-y-6">
-      {/* Mode Tabs: Live Multilingual Feed vs De-duplication Engine */}
+      {/* Live AI Feedback Analyzer */}
+      <TestMLPredictionPanel />
+
+      {/* Mode Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/8 pb-4">
-        <div className="inline-flex items-center p-1 bg-[#10172B] border border-white/8 rounded-lg">
+        <div className="inline-flex flex-wrap items-center p-1 bg-[#10172B] border border-white/8 rounded-lg max-w-full">
           <button
             type="button"
             onClick={() => setActiveTab('stream')}
-            className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               activeTab === 'stream'
                 ? 'bg-[#9275FF] text-white'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Multilingual Feedback Stream ({filtered.length})
+            Customer &amp; Staff Messages ({filtered.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('dedup')}
-            className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               activeTab === 'dedup'
                 ? 'bg-[#9275FF] text-white'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Duplicate Incident Fusion ({DEDUPLICATED_CLUSTERS.length} Clusters)
+            Grouped Duplicate Reports ({deduplicatedClusters.length} Groups)
           </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
           <span className="inline-flex items-center gap-1.5">
             <Languages className="w-3.5 h-3.5 text-[#42D9E8]" />
-            <span>Preserving original vernacular alongside English normalization</span>
+            <span>Supports English, Hinglish, Tamil &amp; Marathi messages</span>
           </span>
         </div>
       </div>
 
       {activeTab === 'dedup' ? (
-        <DeduplicationVisualizer clusters={DEDUPLICATED_CLUSTERS} />
+        <DeduplicationVisualizer clusters={deduplicatedClusters} />
       ) : (
         <>
           {/* Filter & Search Bar */}
@@ -300,7 +307,7 @@ export function FeedbackIntelligencePage({ globalRegion }: FeedbackIntelligenceP
                   <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <div>
                       <div className="text-[11px] font-medium text-slate-500 mb-1">
-                        Original Verbatim ({entry.language})
+                        Original Message ({entry.language})
                       </div>
                       <p className="text-[13px] text-slate-100 leading-relaxed">
                         "{entry.originalText}"
@@ -308,7 +315,7 @@ export function FeedbackIntelligencePage({ globalRegion }: FeedbackIntelligenceP
                     </div>
                     <div className="lg:border-l lg:border-white/8 lg:pl-4">
                       <div className="text-[11px] font-medium text-[#42D9E8]/80 mb-1">
-                        Normalized Operational Interpretation
+                        Cleaned Text Sent to AI
                       </div>
                       <p className="text-[13px] text-slate-300 leading-relaxed">
                         {entry.normalizedText}
@@ -344,7 +351,7 @@ export function FeedbackIntelligencePage({ globalRegion }: FeedbackIntelligenceP
                           <Unlink className="w-3.5 h-3.5" />
                         )}
                         <span>
-                          {entry.actionable ? 'Actionable' : 'Non-Actionable / Hold'}
+                          {entry.actionable ? 'Needs Action' : 'Info Only / Hold'}
                         </span>
                       </span>
 

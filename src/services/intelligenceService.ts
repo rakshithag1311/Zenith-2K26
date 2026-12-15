@@ -1,12 +1,17 @@
+import { useEffect, useState } from 'react';
+import { supabase } from '../lib/supabaseClient';
 import {
-  CHANNEL_DISTRIBUTION,
-  DATE_MULTIPLIERS,
-  DEPARTMENT_DISTRIBUTION,
-  REGION_MULTIPLIERS,
-  SEVERITY_BREAKDOWN,
-  WEEKLY_TREND_SERIES,
-} from '../data/mockIntelligenceData';
-import { DateRangeId, RegionId } from '../types/intelligence';
+  ActionItem,
+  DateRangeId,
+  DeduplicatedCluster,
+  Department,
+  EmergingAlert,
+  FeedbackEntry,
+  IssueCategory,
+  RegionalReport,
+  RegionId,
+  StoreMapNode,
+} from '../types/intelligence';
 
 export interface WeeklyTrendPoint {
   week: string;
@@ -16,8 +21,33 @@ export interface WeeklyTrendPoint {
   forecast: number | null;
 }
 
+export interface ChannelMetric {
+  channel: string;
+  count: number;
+  share: number;
+  actionablePct: number;
+  color: string;
+}
+
+export interface DepartmentMetric {
+  department: Department;
+  issues: number;
+  highSeverity: number;
+  actionablePct: number;
+  avgResolutionHrs: number;
+}
+
+export interface SeverityMetric {
+  severity: string;
+  count: number;
+  share: number;
+  wowDelta: number;
+  color: string;
+}
+
 export interface OverviewMetricsResponse {
-  dataSourceMode: 'illustrative_sample';
+  dataSourceMode: 'user_supabase' | 'error';
+  isNewUser?: boolean;
   totalFeedback: number;
   totalFeedbackDeltaPct: number;
   issuesDetected: number;
@@ -30,86 +60,528 @@ export interface OverviewMetricsResponse {
   emergingDeltaCount: number;
   escalationsThisWeek: number;
   escalationsDeltaPct: number;
-  channels: typeof CHANNEL_DISTRIBUTION;
-  departments: typeof DEPARTMENT_DISTRIBUTION;
-  severityBreakdown: typeof SEVERITY_BREAKDOWN;
+  channels: ChannelMetric[];
+  departments: DepartmentMetric[];
+  severityBreakdown: SeverityMetric[];
   weeklyTrend: WeeklyTrendPoint[];
 }
 
+export interface UserDashboardBundle {
+  userId: string | null;
+  isNewUser: boolean;
+  bundleLoading: boolean;
+  error: string | null;
+  emergingAlerts: EmergingAlert[];
+  deduplicatedClusters: DeduplicatedCluster[];
+  feedbackEntries: FeedbackEntry[];
+  issueCategories: IssueCategory[];
+  actionItems: ActionItem[];
+}
+
+export interface HeatmapRow {
+  theme: string;
+  department: Department;
+  cells: Record<
+    Exclude<RegionId, 'all'>,
+    { riskScore: number; sentiment: number; volume: number; predDelta: string }
+  >;
+}
+
+export interface SharedRegionalReportsBundle {
+  loading: boolean;
+  error: string | null;
+  scope: string;
+  regionalReports: Partial<Record<Exclude<RegionId, 'all'>, RegionalReport>>;
+  storeMapNodes: StoreMapNode[];
+  regionalHeatmap: HeatmapRow[];
+}
+
+export interface RealIncidentEvalItem {
+  id: string;
+  incidentTitle: string;
+  storeId: string;
+  storeName: string;
+  region: string;
+  seededDate: string;
+  naiveDate: string;
+  detectedDate: string;
+  leadWeeks: number;
+  incidentScore: number;
+  validFlags: number;
+  rejectedFlags: number;
+}
+
+export interface EvalSummaryPayload {
+  evaluationDataset: string;
+  evaluatedAt: string;
+  issueClassificationAccuracy: number;
+  issueMacroF1?: number;
+  severityClassificationAccuracy: number;
+  severityWeightedF1?: number;
+  actionabilityPredictionAccuracy: number;
+  actionablePrecision?: number;
+  actionableRecall?: number;
+  trueActionableEscalations: number;
+  totalEscalations: number;
+  escalationPrecision: number;
+  emergingDetectionLeadTimeDays: number;
+  baselineManualLeadTimeDays: number;
+  primaryScore?: number;
+  livePredictionsCount?: number;
+  userSubmissionsCount?: number;
+}
+
+export interface CategoryEvalRow {
+  category: string;
+  precision: number;
+  recall: number;
+  f1: number;
+  support: number;
+}
+
+export interface SharedReferenceBundle {
+  loading: boolean;
+  error: string | null;
+  evalSummary: EvalSummaryPayload | null;
+  confusionMatrixSeverity: { labels: string[]; matrix: number[][] } | null;
+  categoryEvalPerformance: CategoryEvalRow[];
+  realIncidentsEval: RealIncidentEvalItem[];
+  storeMapNodes: StoreMapNode[];
+  taxonomyCategories: IssueCategory[];
+}
+
+export interface LivePredictResponse {
+  issue_type_id: string;
+  issue_name: string;
+  owner_function: string;
+  department?: string;
+  severity: string;
+  actionable: number;
+  confidence?: number;
+  escalation_rule: string;
+  resolved_store_id?: string | null;
+  resolved_region?: string | null;
+  savedToSupabase?: boolean;
+  storageError?: string | null;
+  supabaseIds?: {
+    feedback_id: string;
+    prediction_id: string;
+    action_id?: string | null;
+  } | null;
+}
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
+
+const EMPTY_OVERVIEW: OverviewMetricsResponse = {
+  dataSourceMode: 'user_supabase',
+  isNewUser: true,
+  totalFeedback: 0,
+  totalFeedbackDeltaPct: 0,
+  issuesDetected: 0,
+  issuesDetectedDeltaPct: 0,
+  highSeverityIssues: 0,
+  highSeverityDeltaPct: 0,
+  actionablePct: 0,
+  actionableDeltaPts: 0,
+  emergingIssues: 0,
+  emergingDeltaCount: 0,
+  escalationsThisWeek: 0,
+  escalationsDeltaPct: 0,
+  channels: [],
+  departments: [],
+  severityBreakdown: [],
+  weeklyTrend: [],
+};
+
+const EMPTY_USER_BUNDLE: UserDashboardBundle = {
+  userId: null,
+  isNewUser: true,
+  bundleLoading: false,
+  error: null,
+  emergingAlerts: [],
+  deduplicatedClusters: [],
+  feedbackEntries: [],
+  issueCategories: [],
+  actionItems: [],
+};
+
+let cachedUserId: string | null = null;
+let cachedUserBundle: UserDashboardBundle | null = null;
+let cachedRegionalUserId: string | null = null;
+let cachedRegionalBundle: SharedRegionalReportsBundle | null = null;
+let cachedReferenceUserId: string | null = null;
+let cachedReferenceBundle: SharedReferenceBundle | null = null;
+
+let inFlightDashboard: { userId: string; promise: Promise<UserDashboardBundle> } | null = null;
+let inFlightRegional: { userId: string; promise: Promise<SharedRegionalReportsBundle> } | null = null;
+let inFlightReference: { userId: string; promise: Promise<SharedReferenceBundle> } | null = null;
+const inFlightOverview = new Map<string, Promise<OverviewMetricsResponse>>();
+
+const dashboardSubscribers = new Set<(b: UserDashboardBundle) => void>();
+let globalRefreshListenerBound = false;
+
+function notifyDashboardSubscribers(bundle: UserDashboardBundle) {
+  dashboardSubscribers.forEach((cb) => cb(bundle));
+}
+
+function ensureGlobalRefreshListener() {
+  if (globalRefreshListenerBound || typeof window === 'undefined') return;
+  globalRefreshListenerBound = true;
+  window.addEventListener('pulseiq:supabase-updated', () => {
+    void fetchUserDashboardBundle(true);
+  });
+}
+
+export function clearIntelligenceCache(): void {
+  cachedUserId = null;
+  cachedUserBundle = null;
+  cachedRegionalUserId = null;
+  cachedRegionalBundle = null;
+  cachedReferenceUserId = null;
+  cachedReferenceBundle = null;
+  inFlightDashboard = null;
+  inFlightRegional = null;
+  inFlightReference = null;
+  inFlightOverview.clear();
+  notifyDashboardSubscribers(EMPTY_USER_BUNDLE);
+}
+
+async function getAuthContext(): Promise<{ token: string | null; userId: string | null }> {
+  if (!supabase) return { token: null, userId: null };
+  const { data } = await supabase.auth.getSession();
+  return {
+    token: data.session?.access_token ?? null,
+    userId: data.session?.user?.id ?? null,
+  };
+}
+
 /**
- * API-ready service abstraction.
- * Currently computes deterministic slices over the illustrative sample dataset.
- * Swap internal implementations with fetch('/api/v1/...') when connecting a live backend.
+ * Fetch user-isolated overview KPIs and charts from FastAPI (verified by Supabase JWT).
  */
 export async function fetchOverviewMetrics(
   region: RegionId,
   dateRange: DateRangeId
 ): Promise<OverviewMetricsResponse> {
-  // Brief simulated async boundary to keep loading states real and responsive (160ms)
-  await new Promise((resolve) => setTimeout(resolve, 160));
+  const { token, userId } = await getAuthContext();
+  if (!token || !userId) {
+    return EMPTY_OVERVIEW;
+  }
 
-  const rMult = REGION_MULTIPLIERS[region];
-  const dMult = DATE_MULTIPLIERS[dateRange];
-  const scale = rMult * dMult;
+  const key = `${userId}:${region}:${dateRange}`;
+  const existing = inFlightOverview.get(key);
+  if (existing) {
+    return existing;
+  }
 
-  const totalFeedback = Math.round(42860 * scale);
-  const issuesDetected = Math.round(2118 * scale);
-  const highSeverityIssues = Math.round(356 * scale);
-  const emergingByRegion: Record<RegionId, number> = {
-    all: 7,
-    south: 3,
-    west: 2,
-    north: 1,
-    east: 1,
-    central: 0,
-  };
-  const emergingIssues = emergingByRegion[region];
-  const escalationsThisWeek = Math.max(2, Math.round(48 * rMult * (dateRange === '7d' ? 1 : dateRange === '14d' ? 1.8 : 3.2)));
+  const params = new URLSearchParams({ region, dateRange });
+  const req = fetch(`${API_BASE}/overview?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+    .then(async (res) => {
+      if (!res.ok) {
+        throw new Error(`Overview API returned HTTP ${res.status}`);
+      }
+      return (await res.json()) as OverviewMetricsResponse;
+    })
+    .finally(() => {
+      inFlightOverview.delete(key);
+    });
 
-  const regionSentimentOffset: Record<RegionId, number> = {
-    all: 0,
-    south: -4,
-    west: -2,
-    north: -1,
-    east: 2,
-    central: 5,
-  };
+  inFlightOverview.set(key, req);
+  return req;
+}
 
-  return {
-    dataSourceMode: 'illustrative_sample',
-    totalFeedback,
-    totalFeedbackDeltaPct: region === 'south' ? 11.4 : region === 'west' ? 8.2 : region === 'central' ? -1.6 : 7.8,
-    issuesDetected,
-    issuesDetectedDeltaPct: region === 'south' ? 9.6 : region === 'west' ? 6.1 : region === 'central' ? -3.4 : 4.2,
-    highSeverityIssues,
-    highSeverityDeltaPct: region === 'south' ? 14.8 : region === 'west' ? 11.2 : region === 'central' ? -8.0 : 9.4,
-    actionablePct: region === 'south' ? 79.4 : region === 'west' ? 81.2 : region === 'central' ? 74.8 : 78.6,
-    actionableDeltaPts: region === 'central' ? 1.4 : 2.3,
-    emergingIssues,
-    emergingDeltaCount: region === 'central' ? 0 : region === 'all' ? 3 : 1,
-    escalationsThisWeek,
-    escalationsDeltaPct: region === 'south' ? 18.5 : region === 'west' ? 14.0 : 11.6,
-    channels: CHANNEL_DISTRIBUTION.map((c) => ({
-      ...c,
-      count: Math.round(c.count * scale),
-    })),
-    departments: DEPARTMENT_DISTRIBUTION.map((d) => ({
-      ...d,
-      issues: Math.max(4, Math.round(d.issues * scale)),
-      highSeverity: Math.max(1, Math.round(d.highSeverity * scale)),
-    })),
-    severityBreakdown: SEVERITY_BREAKDOWN.map((s) => ({
-      ...s,
-      count: Math.max(1, Math.round(s.count * scale)),
-    })),
-    weeklyTrend: WEEKLY_TREND_SERIES.map((w) => ({
-      ...w,
-      issues: w.issues !== null ? Math.round(w.issues * rMult) : null,
-      highSeverity: w.highSeverity !== null ? Math.round(w.highSeverity * rMult) : null,
-      forecast: w.forecast !== null ? Math.round(w.forecast * rMult) : null,
-      sentiment: Math.min(92, Math.max(35, w.sentiment + regionSentimentOffset[region])),
-    })),
-  };
+/**
+ * Fetch ONLY the authenticated user's own feedback, predictions, and action items.
+ */
+export async function fetchUserDashboardBundle(forceRefresh = false): Promise<UserDashboardBundle> {
+  const { token, userId } = await getAuthContext();
+  if (!token || !userId) {
+    clearIntelligenceCache();
+    return EMPTY_USER_BUNDLE;
+  }
+
+  if (cachedUserId && cachedUserId !== userId) {
+    clearIntelligenceCache();
+  }
+
+  if (!forceRefresh && cachedUserBundle && cachedUserId === userId) {
+    return cachedUserBundle;
+  }
+
+  if (inFlightDashboard && inFlightDashboard.userId === userId) {
+    return inFlightDashboard.promise;
+  }
+
+  const promise = (async (): Promise<UserDashboardBundle> => {
+    try {
+      const res = await fetch(`${API_BASE}/dashboard`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        throw new Error(`Dashboard API returned HTTP ${res.status}`);
+      }
+      const payload = await res.json();
+      const bundle: UserDashboardBundle = {
+        userId: payload.userId ?? userId,
+        isNewUser: Boolean(payload.isNewUser),
+        bundleLoading: false,
+        error: null,
+        emergingAlerts: payload.emergingAlerts ?? [],
+        deduplicatedClusters: payload.deduplicatedClusters ?? [],
+        feedbackEntries: payload.feedbackEntries ?? [],
+        issueCategories: payload.issueCategories ?? [],
+        actionItems: payload.actionItems ?? [],
+      };
+      cachedUserId = userId;
+      cachedUserBundle = bundle;
+      notifyDashboardSubscribers(bundle);
+      return bundle;
+    } catch (err) {
+      const errBundle = {
+        ...EMPTY_USER_BUNDLE,
+        userId,
+        error: err instanceof Error ? err.message : 'Unable to load user records.',
+      };
+      notifyDashboardSubscribers(errBundle);
+      return errBundle;
+    } finally {
+      if (inFlightDashboard?.userId === userId) {
+        inFlightDashboard = null;
+      }
+    }
+  })();
+
+  inFlightDashboard = { userId, promise };
+  return promise;
+}
+
+/**
+ * Shared React hook providing strictly user-isolated records (deduplicated across all consumers).
+ */
+export function useUserDashboard(): UserDashboardBundle {
+  const [bundle, setBundle] = useState<UserDashboardBundle>(
+    cachedUserBundle ?? { ...EMPTY_USER_BUNDLE, bundleLoading: true }
+  );
+
+  useEffect(() => {
+    ensureGlobalRefreshListener();
+    let active = true;
+    const onBundle = (next: UserDashboardBundle) => {
+      if (active) setBundle(next);
+    };
+    dashboardSubscribers.add(onBundle);
+
+    fetchUserDashboardBundle(false).then((data) => {
+      if (active) setBundle(data);
+    });
+
+    return () => {
+      active = false;
+      dashboardSubscribers.delete(onBundle);
+    };
+  }, []);
+
+  return bundle;
+}
+
+/**
+ * Fetch shared chain-wide regional store reports (authorized JWT required, cached per user).
+ */
+export function useSharedRegionalReports(): SharedRegionalReportsBundle {
+  const [state, setState] = useState<SharedRegionalReportsBundle>(
+    cachedRegionalBundle ?? {
+      loading: true,
+      error: null,
+      scope: 'shared_chain_reports',
+      regionalReports: {},
+      storeMapNodes: [],
+      regionalHeatmap: [],
+    }
+  );
+
+  useEffect(() => {
+    let active = true;
+    getAuthContext().then(({ token, userId }) => {
+      if (!token || !userId) {
+        if (active) {
+          setState((prev) => ({ ...prev, loading: false, error: 'Sign in required to view shared store reports.' }));
+        }
+        return;
+      }
+
+      if (cachedRegionalBundle && cachedRegionalUserId === userId) {
+        if (active) setState(cachedRegionalBundle);
+        return;
+      }
+
+      if (!inFlightRegional || inFlightRegional.userId !== userId) {
+        const promise = fetch(`${API_BASE}/shared/regional-reports`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+          .then(async (res) => {
+            if (!res.ok) throw new Error(`Shared reports returned HTTP ${res.status}`);
+            return res.json();
+          })
+          .then((data): SharedRegionalReportsBundle => {
+            const next: SharedRegionalReportsBundle = {
+              loading: false,
+              error: null,
+              scope: data.scope ?? 'shared_chain_reports',
+              regionalReports: data.regionalReports ?? {},
+              storeMapNodes: data.storeMapNodes ?? [],
+              regionalHeatmap: data.regionalHeatmap ?? [],
+            };
+            cachedRegionalUserId = userId;
+            cachedRegionalBundle = next;
+            return next;
+          })
+          .catch((err): SharedRegionalReportsBundle => ({
+            loading: false,
+            error: err instanceof Error ? err.message : 'Unable to load shared store reports.',
+            scope: 'shared_chain_reports',
+            regionalReports: {},
+            storeMapNodes: [],
+            regionalHeatmap: [],
+          }))
+          .finally(() => {
+            if (inFlightRegional?.userId === userId) {
+              inFlightRegional = null;
+            }
+          });
+        inFlightRegional = { userId, promise };
+      }
+
+      inFlightRegional.promise.then((next) => {
+        if (active) setState(next);
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return state;
+}
+
+/**
+ * Fetch authorized AI evaluation metrics & 60-store / 30-category reference schema (cached & deduplicated).
+ */
+export function useSharedReference(): SharedReferenceBundle {
+  const [state, setState] = useState<SharedReferenceBundle>(
+    cachedReferenceBundle ?? {
+      loading: true,
+      error: null,
+      evalSummary: null,
+      confusionMatrixSeverity: null,
+      categoryEvalPerformance: [],
+      realIncidentsEval: [],
+      storeMapNodes: [],
+      taxonomyCategories: [],
+    }
+  );
+
+  useEffect(() => {
+    let active = true;
+    const load = (force = false) => {
+      getAuthContext().then(({ token, userId }) => {
+        if (!token || !userId) {
+          if (active) {
+            setState((prev) => ({ ...prev, loading: false, error: 'Sign in required.' }));
+          }
+          return;
+        }
+
+        if (!force && cachedReferenceBundle && cachedReferenceUserId === userId) {
+          if (active) setState(cachedReferenceBundle);
+          return;
+        }
+
+        if (!inFlightReference || inFlightReference.userId !== userId) {
+          const promise = fetch(`${API_BASE}/shared/reference`, {
+            headers: { Authorization: `Bearer ${token}` },
+          })
+            .then(async (res) => {
+              if (!res.ok) throw new Error(`Reference API returned HTTP ${res.status}`);
+              return res.json();
+            })
+            .then((data): SharedReferenceBundle => {
+              const next: SharedReferenceBundle = {
+                loading: false,
+                error: null,
+                evalSummary: data.evalSummary ?? null,
+                confusionMatrixSeverity: data.confusionMatrixSeverity ?? null,
+                categoryEvalPerformance: data.categoryEvalPerformance ?? [],
+                realIncidentsEval: data.realIncidentsEval ?? [],
+                storeMapNodes: data.storeMapNodes ?? [],
+                taxonomyCategories: data.taxonomyCategories ?? [],
+              };
+              cachedReferenceUserId = userId;
+              cachedReferenceBundle = next;
+              return next;
+            })
+            .catch((err): SharedReferenceBundle => ({
+              loading: false,
+              error: err instanceof Error ? err.message : 'Unable to load reference metrics.',
+              evalSummary: null,
+              confusionMatrixSeverity: null,
+              categoryEvalPerformance: [],
+              realIncidentsEval: [],
+              storeMapNodes: [],
+              taxonomyCategories: [],
+            }))
+            .finally(() => {
+              if (inFlightReference?.userId === userId) {
+                inFlightReference = null;
+              }
+            });
+          inFlightReference = { userId, promise };
+        }
+
+        inFlightReference.promise.then((next) => {
+          if (active) setState(next);
+        });
+      });
+    };
+
+    load(false);
+    const onRefresh = () => {
+      cachedReferenceBundle = null;
+      load(true);
+    };
+    window.addEventListener('pulseiq:supabase-updated', onRefresh);
+    return () => {
+      active = false;
+      window.removeEventListener('pulseiq:supabase-updated', onRefresh);
+    };
+  }, []);
+
+  return state;
+}
+
+export async function predictFeedbackLive(input: {
+  text: string;
+  channel?: string;
+  store_id?: string;
+  region?: string;
+  rating?: number;
+}): Promise<LivePredictResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const { token } = await getAuthContext();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_BASE}/predict`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(`Predict API returned ${res.status}`);
+  }
+  return (await res.json()) as LivePredictResponse;
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType = 'text/plain;charset=utf-8') {

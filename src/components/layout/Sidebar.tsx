@@ -9,6 +9,7 @@ import {
   FileBarChart2,
   GitPullRequest,
   LayoutDashboard,
+  LogOut,
   MessageSquareText,
   Radar,
   Settings,
@@ -17,8 +18,6 @@ import {
 import { useState } from 'react';
 import { NavPageId, NotificationItem } from '../../types/intelligence';
 import { SeverityText } from '../ui/SeverityText';
-
-const AVATAR_URL = '/src/assets/images/avatar_vp_retail_1795954508880.jpg';
 
 interface SidebarProps {
   activePage: NavPageId;
@@ -32,16 +31,20 @@ interface SidebarProps {
   notifications: NotificationItem[];
   onMarkNotificationRead: (id: string) => void;
   onMarkAllRead: () => void;
+  userName: string;
+  userEmail: string;
+  onOpenProfile: () => void;
+  onLogout: () => void;
 }
 
 const NAV_ITEMS: { id: NavPageId; label: string; Icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-  { id: 'feedback', label: 'Feedback Intelligence', Icon: MessageSquareText },
-  { id: 'issues', label: 'Issue Explorer', Icon: Compass },
-  { id: 'emerging', label: 'Emerging Alerts', Icon: Radar },
-  { id: 'regional', label: 'Regional Reports', Icon: FileBarChart2 },
-  { id: 'actions', label: 'Action Center', Icon: GitPullRequest },
-  { id: 'performance', label: 'Performance & Accuracy', Icon: BarChart3 },
+  { id: 'feedback', label: 'Customer Feedback', Icon: MessageSquareText },
+  { id: 'issues', label: 'Problem Categories', Icon: Compass },
+  { id: 'emerging', label: 'Rising Problems', Icon: Radar },
+  { id: 'regional', label: 'Store Reports', Icon: FileBarChart2 },
+  { id: 'actions', label: 'Take Action', Icon: GitPullRequest },
+  { id: 'performance', label: 'AI Performance', Icon: BarChart3 },
   { id: 'settings', label: 'Settings', Icon: Settings },
 ];
 
@@ -57,9 +60,19 @@ export function Sidebar({
   notifications,
   onMarkNotificationRead,
   onMarkAllRead,
+  userName,
+  userEmail,
+  onOpenProfile,
+  onLogout,
 }: SidebarProps) {
   const [notifOpen, setNotifOpen] = useState(false);
-  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const initials = userName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('') || 'U';
 
   const unreadCount = notifications.filter((n) => n.unread).length;
 
@@ -170,7 +183,7 @@ export function Sidebar({
         {notifOpen && (
           <div className="absolute bottom-full left-3 right-3 mb-2 w-72 bg-[#121A30] border border-white/12 rounded-xl shadow-2xl z-50 overflow-hidden">
             <div className="px-4 py-3 border-b border-white/8 flex items-center justify-between">
-              <span className="text-xs font-semibold text-white">Intelligence Alerts</span>
+              <span className="text-xs font-semibold text-white">Recent Alerts</span>
               <button
                 type="button"
                 onClick={onMarkAllRead}
@@ -207,44 +220,65 @@ export function Sidebar({
           </div>
         )}
 
-        <div className={`flex items-center ${collapsed && !isMobile ? 'flex-col gap-2.5' : 'justify-between gap-2.5'}`}>
-          <div className="flex items-center gap-2.5 min-w-0">
-            {!avatarFailed ? (
-              <img
-                src={AVATAR_URL}
-                alt="Ananya Deshmukh"
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
-                className="w-9 h-9 rounded-lg object-cover border border-white/12 shrink-0"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-lg bg-[#1D2847] border border-white/12 flex items-center justify-center text-xs font-semibold text-[#9275FF] shrink-0">
-                AD
-              </div>
-            )}
-            {(!collapsed || isMobile) && (
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-white truncate">Ananya Deshmukh</div>
-                <div className="text-[11px] text-slate-400 truncate">VP Retail Operations</div>
-              </div>
-            )}
-          </div>
-
+        <div className={`flex items-center ${collapsed && !isMobile ? 'flex-col gap-2.5' : 'justify-between gap-2'}`}>
           <button
             type="button"
-            onClick={() => setNotifOpen((v) => !v)}
-            className="relative p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/6 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#9275FF]"
-            aria-label={`Notifications (${unreadCount} unread)`}
-            title="View intelligence alerts"
+            onClick={() => {
+              onOpenProfile();
+              if (isMobile) onCloseMobile();
+            }}
+            title="View profile"
+            className="flex items-center gap-2.5 min-w-0 text-left hover:bg-white/[0.04] p-1 -m-1 rounded-lg transition-colors"
           >
-            <Bell className="w-4 h-4" />
-            {unreadCount > 0 && (
-              <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-[#FF6B7A] text-[#0B1020] font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
-                {unreadCount}
-              </span>
+            <div className="w-9 h-9 rounded-lg bg-[#1D2847] border border-white/12 flex items-center justify-center text-xs font-semibold text-[#42D9E8] shrink-0">
+              {initials}
+            </div>
+            {(!collapsed || isMobile) && (
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white truncate">{userName}</div>
+                <div className="text-[11px] text-slate-400 truncate">{userEmail}</div>
+              </div>
             )}
           </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setNotifOpen((v) => !v)}
+              className="relative p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/6 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#9275FF]"
+              aria-label={`Notifications (${unreadCount} unread)`}
+              title="View recent alerts"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-[#FF6B7A] text-[#0B1020] font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className="p-2 rounded-lg text-[#FF6B7A] hover:bg-[#FF6B7A]/12 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#FF6B7A]"
+              aria-label="Logout"
+              title="Logout"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+
+        {(!collapsed || isMobile) && (
+          <button
+            type="button"
+            onClick={onLogout}
+            className="mt-2.5 w-full py-1.5 px-3 rounded-lg bg-[#FF6B7A]/10 hover:bg-[#FF6B7A]/20 border border-[#FF6B7A]/25 text-xs font-semibold text-[#FF6B7A] inline-flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Logout</span>
+          </button>
+        )}
       </div>
     </div>
   );

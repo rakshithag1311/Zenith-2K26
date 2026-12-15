@@ -1,8 +1,12 @@
 import {
   ArrowDownRight,
   ArrowUpRight,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
   Radar,
 } from 'lucide-react';
+import { useState } from 'react';
 import {
   Area,
   Bar,
@@ -18,19 +22,21 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { DEDUPLICATED_CLUSTERS, EMERGING_ALERTS } from '../data/mockIntelligenceData';
-import { OverviewMetricsResponse } from '../services/intelligenceService';
+import { OverviewMetricsResponse, useUserDashboard } from '../services/intelligenceService';
 import { NavPageId, RegionId } from '../types/intelligence';
 import { AnimatedCounter } from '../components/ui/AnimatedCounter';
 import { DeduplicationVisualizer } from '../components/ui/DeduplicationVisualizer';
 import { SeverityText } from '../components/ui/SeverityText';
 import { InfoTooltip } from '../components/ui/Tooltip';
 import { RegionalHeatmapMap } from '../components/overview/RegionalHeatmapMap';
+import { TestMLPredictionPanel } from '../components/overview/TestMLPredictionPanel';
 
 interface OverviewPageProps {
   metrics: OverviewMetricsResponse | null;
   loading: boolean;
   region: RegionId;
+  userName?: string;
+  businessSummary?: string;
   onSelectRegion: (r: RegionId) => void;
   onNavigate: (page: NavPageId) => void;
 }
@@ -39,10 +45,15 @@ export function OverviewPage({
   metrics,
   loading,
   region,
+  userName = 'there',
+  businessSummary,
   onSelectRegion,
   onNavigate,
 }: OverviewPageProps) {
-  if (loading || !metrics) {
+  const { emergingAlerts, deduplicatedClusters } = useUserDashboard();
+  const [showGuide, setShowGuide] = useState(true);
+
+  if (!metrics && loading) {
     return (
       <div className="space-y-6 animate-pulse">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
@@ -58,92 +69,209 @@ export function OverviewPage({
     );
   }
 
+  if (!metrics) {
+    return (
+      <div className="space-y-6">
+        <TestMLPredictionPanel />
+      </div>
+    );
+  }
+
   const kpis = [
     {
-      label: 'Total Feedback Analyzed',
+      label: 'Total Feedback Read',
       value: metrics.totalFeedback,
       suffix: region === 'all' ? '+' : '',
       delta: `${metrics.totalFeedbackDeltaPct > 0 ? '+' : ''}${metrics.totalFeedbackDeltaPct}% vs last wk`,
       positiveGood: true,
       isUp: metrics.totalFeedbackDeltaPct >= 0,
       accent: 'text-white',
-      tip: 'Combined multilingual feedback ingested across Google/Online Reviews, App Ratings, Staff WhatsApp Notes, and Call Centre transcripts.',
+      tip: 'All customer reviews, app comments, staff notes, and call transcripts collected in this period.',
     },
     {
-      label: 'Issues Detected',
+      label: 'Problems Found',
       value: metrics.issuesDetected,
       suffix: '',
       delta: `${metrics.issuesDetectedDeltaPct > 0 ? '+' : ''}${metrics.issuesDetectedDeltaPct}% vs last wk`,
       positiveGood: false,
       isUp: metrics.issuesDetectedDeltaPct >= 0,
       accent: 'text-white',
-      tip: 'De-duplicated operational issues mapped to the 28-category retail taxonomy.',
+      tip: 'Feedback messages that describe a real store or app problem (excluding general praise or spam).',
     },
     {
-      label: 'High-Severity Issues',
+      label: 'Urgent Problems',
       value: metrics.highSeverityIssues,
       suffix: '',
       delta: `${metrics.highSeverityDeltaPct > 0 ? '+' : ''}${metrics.highSeverityDeltaPct}% vs last wk`,
       positiveGood: false,
       isUp: metrics.highSeverityDeltaPct >= 0,
       accent: 'text-[#FF6B7A]',
-      tip: 'Includes Critical & High severity incidents plus mandatory safety, allergen, hygiene, and staff misconduct flags.',
+      tip: 'High and Critical problems, including any safety, hygiene, allergy, or staff misconduct reports.',
     },
     {
-      label: 'Actionable Feedback',
+      label: 'Needs Action',
       value: metrics.actionablePct,
       decimals: 1,
       suffix: '%',
-      delta: `+${metrics.actionableDeltaPts} pts vs last wk`,
+      delta: `${metrics.actionableDeltaPts >= 0 ? '+' : ''}${metrics.actionableDeltaPts} pts vs last wk`,
       positiveGood: true,
-      isUp: true,
+      isUp: metrics.actionableDeltaPts >= 0,
       accent: 'text-[#42D9E8]',
-      tip: 'Percentage of ingested signals with sufficient store specificity and confidence to route to an owning function.',
+      tip: 'Share of messages with enough detail and store info for a team to take action right away.',
     },
     {
-      label: 'Emerging Issues',
+      label: 'Rising Problems',
       value: metrics.emergingIssues,
       suffix: '',
       delta: `+${metrics.emergingDeltaCount} new stores vs last wk`,
       positiveGood: false,
       isUp: metrics.emergingDeltaCount > 0,
       accent: 'text-[#9275FF]',
-      tip: 'Low-volume, high-velocity anomalies surging at individual stores (ranked by acceleration, not total count).',
+      tip: 'Small store problems that suddenly jumped this week compared to their usual weekly average.',
       onClick: () => onNavigate('emerging'),
     },
     {
-      label: 'Escalations This Week',
+      label: 'Tasks to Review',
       value: metrics.escalationsThisWeek,
       suffix: '',
-      delta: `+${metrics.escalationsDeltaPct}% vs last wk`,
+      delta: `${metrics.escalationsDeltaPct >= 0 ? '+' : ''}${metrics.escalationsDeltaPct}% vs last wk`,
       positiveGood: false,
-      isUp: true,
+      isUp: metrics.escalationsDeltaPct >= 0,
       accent: 'text-[#F5A623]',
-      tip: 'Verified operational issues escalated to department leads in Action Center.',
+      tip: 'High-priority issues sent to responsible teams in the Take Action tab.',
       onClick: () => onNavigate('actions'),
     },
   ];
 
   const topEmerging =
     region === 'all'
-      ? EMERGING_ALERTS.slice(0, 3)
-      : EMERGING_ALERTS.filter((a) => a.region === region).slice(0, 3);
+      ? emergingAlerts.slice(0, 3)
+      : emergingAlerts.filter((a) => a.region === region).slice(0, 3);
 
   return (
     <div className="space-y-6">
-      {/* Subtle Illustrative Data Transparency Bar */}
+      {/* Status & Business Context Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
         <span>
-          Dataset mode: <strong className="text-slate-200 font-medium">Illustrative retail sample dataset</strong> · Architecture ready for live ingestion API
+          Workspace:{' '}
+          <strong className="text-slate-200 font-medium">
+            {businessSummary || 'Private Supabase Account'} ({metrics.totalFeedback} saved message{metrics.totalFeedback === 1 ? '' : 's'})
+          </strong>
         </span>
         <button
           type="button"
           onClick={() => onNavigate('performance')}
           className="text-[#42D9E8] hover:text-white transition-colors whitespace-nowrap"
         >
-          View offline model evaluation benchmark →
+          Check AI Performance &amp; Accuracy →
         </button>
       </div>
+
+      {/* Empty State Welcome Banner for New Users (Zero Demo Data Mixed In) */}
+      {metrics.totalFeedback === 0 ? (
+        <section className="surface-panel-elevated rounded-xl p-6 space-y-3 border border-[#42D9E8]/25">
+          <div className="text-xs font-semibold text-[#42D9E8]">
+            Welcome to PULSEIQ, {userName}!
+          </div>
+          <h2 className="text-lg sm:text-xl font-bold text-white">
+            Your workspace is clean and private — submit your first feedback to get started.
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-3xl">
+            No fake or shared demo records are mixed into your personal dashboard. Enter feedback or upload a CSV in <strong className="text-white">Test ML Prediction</strong> below, or click a sample button and press <strong className="text-white">Analyze Feedback</strong>.
+          </p>
+        </section>
+      ) : (
+        <section className="surface-panel rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold text-[#42D9E8]">Your Workspace Summary</div>
+            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+              In this period, the AI analyzed{' '}
+              <strong className="text-white">{metrics.totalFeedback.toLocaleString('en-IN')}</strong>{' '}
+              of your submitted messages, found{' '}
+              <strong className="text-white">{metrics.issuesDetected.toLocaleString('en-IN')}</strong>{' '}
+              store problems (including{' '}
+              <strong className="text-[#FF6B7A]">{metrics.highSeverityIssues.toLocaleString('en-IN')} urgent</strong>{' '}
+              items), and flagged{' '}
+              <strong className="text-[#9275FF]">{metrics.emergingIssues} rising store problem{metrics.emergingIssues === 1 ? '' : 's'}</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('actions')}
+            className="px-4 py-2 text-xs font-semibold text-white bg-[#9275FF] hover:bg-[#8162F8] rounded-lg transition-colors whitespace-nowrap self-start sm:self-center shrink-0"
+          >
+            Go to Take Action →
+          </button>
+        </section>
+      )}
+
+      {/* Beginner-Friendly How to Use This Dashboard Guide */}
+      <section className="surface-panel rounded-xl p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <BookOpen className="w-4 h-4 text-[#9275FF] shrink-0" aria-hidden="true" />
+            <div>
+              <h2 className="text-sm font-semibold text-white">How to Use This Dashboard</h2>
+              <p className="text-xs text-slate-400">
+                Main workflow: Enter Feedback → Analyze with AI → View Results → Take Action.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowGuide((v) => !v)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-slate-300 hover:text-white px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/8 shrink-0"
+          >
+            <span>{showGuide ? 'Hide Guide' : 'Show Guide'}</span>
+            {showGuide ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+
+        {showGuide && (
+          <div className="mt-4 pt-4 border-t border-white/8 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
+            <div className="bg-[#0B1020] border border-white/8 rounded-lg p-3.5">
+              <div className="font-mono text-[11px] font-bold text-[#42D9E8]">1. ENTER FEEDBACK</div>
+              <div className="font-semibold text-white mt-1">Try Test ML Prediction</div>
+              <p className="text-slate-400 mt-1 leading-relaxed">
+                Click any sample button below or type your own review, then click <strong className="text-slate-200">Analyze Feedback</strong>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('emerging')}
+              className="text-left bg-[#0B1020] hover:border-[#9275FF]/40 border border-white/8 rounded-lg p-3.5 transition-colors"
+            >
+              <div className="font-mono text-[11px] font-bold text-[#FF6B7A]">2. ANALYZE &amp; SPOT</div>
+              <div className="font-semibold text-white mt-1">Check Rising Problems →</div>
+              <p className="text-slate-400 mt-1 leading-relaxed">
+                See which store problems jumped fastest this week before they spread.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('regional')}
+              className="text-left bg-[#0B1020] hover:border-[#9275FF]/40 border border-white/8 rounded-lg p-3.5 transition-colors"
+            >
+              <div className="font-mono text-[11px] font-bold text-[#34D399]">3. VIEW RESULTS</div>
+              <div className="font-semibold text-white mt-1">Open Store Reports →</div>
+              <p className="text-slate-400 mt-1 leading-relaxed">
+                Compare regions and view easy weekly charts and sample quotes.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('actions')}
+              className="text-left bg-[#0B1020] hover:border-[#9275FF]/40 border border-white/8 rounded-lg p-3.5 transition-colors"
+            >
+              <div className="font-mono text-[11px] font-bold text-[#F5A623]">4. TAKE ACTION</div>
+              <div className="font-semibold text-white mt-1">Assign &amp; Fix Tasks →</div>
+              <p className="text-slate-400 mt-1 leading-relaxed">
+                Follow suggested next steps, assign an owner, and mark fixed tasks done.
+              </p>
+            </button>
+          </div>
+        )}
+      </section>
 
       {/* 6 Executive KPI Cards */}
       <section aria-label="Key Performance Indicators" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
@@ -198,6 +326,9 @@ export function OverviewPage({
         })}
       </section>
 
+      {/* Interactive Live ML Prediction Tester */}
+      <TestMLPredictionPanel />
+
       {/* Primary Visual Row: Weekly Issue Trend + Predictive Trajectory & Channel Distribution */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {/* Weekly Trend & 14-Day Predictive Forecast */}
@@ -205,10 +336,10 @@ export function OverviewPage({
           <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
             <div>
               <h2 className="text-base font-semibold text-white tracking-tight">
-                Weekly Issue Trend &amp; Predictive Trajectory
+                Weekly Problem Trend &amp; Forecast
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Historical issue volume, high-severity incidents, and 2-week predictive forecast (W48–W49).
+                Weekly problems, urgent issues, and a simple 2-week forecast based on recent weeks.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
@@ -291,10 +422,10 @@ export function OverviewPage({
         <div className="xl:col-span-4 surface-panel rounded-xl p-6 flex flex-col justify-between">
           <div>
             <h2 className="text-base font-semibold text-white tracking-tight">
-              Feedback by Source Channel
+              Where Feedback Comes From
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Share of volume and actionability yield per ingestion stream.
+              Message count and share across all 4 feedback channels.
             </p>
           </div>
 
@@ -359,10 +490,10 @@ export function OverviewPage({
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="text-base font-semibold text-white tracking-tight">
-                Issues by Owning Department
+                Problems by Responsible Team
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Total vs. high-severity operational load by function.
+                Total vs. urgent problems assigned to each department.
               </p>
             </div>
             <button
@@ -370,7 +501,7 @@ export function OverviewPage({
               onClick={() => onNavigate('issues')}
               className="text-xs font-medium text-[#9275FF] hover:text-white transition-colors whitespace-nowrap"
             >
-              Explore 28 →
+              See All 30 →
             </button>
           </div>
 
@@ -415,9 +546,9 @@ export function OverviewPage({
         {/* Severity Breakdown */}
         <div className="lg:col-span-3 surface-panel rounded-xl p-6 flex flex-col justify-between">
           <div>
-            <h2 className="text-base font-semibold text-white tracking-tight">Severity Breakdown</h2>
+            <h2 className="text-base font-semibold text-white tracking-tight">Urgency Breakdown</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Distribution across Critical, High, Medium, and Low tiers.
+              Split across Critical, High, Medium, and Low severity levels.
             </p>
 
             {/* Stacked Proportional Bar */}
@@ -470,7 +601,7 @@ export function OverviewPage({
               <div className="flex items-center gap-2">
                 <Radar className="w-4 h-4 text-[#FF6B7A]" aria-hidden="true" />
                 <h2 className="text-base font-semibold text-white tracking-tight">
-                  Early-Warning Surges
+                  Fast-Rising Store Problems
                 </h2>
               </div>
               <button
@@ -478,11 +609,11 @@ export function OverviewPage({
                 onClick={() => onNavigate('emerging')}
                 className="text-xs font-medium text-[#42D9E8] hover:text-white transition-colors whitespace-nowrap"
               >
-                Open Radar →
+                See All →
               </button>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Low-volume store spikes ranked by weekly acceleration.
+              Store problems jumping fastest compared to prior weeks.
             </p>
 
             {topEmerging.length === 0 ? (
@@ -526,7 +657,7 @@ export function OverviewPage({
             onClick={() => onNavigate('emerging')}
             className="mt-4 w-full py-2 px-4 text-xs font-semibold text-white bg-[#9275FF] hover:bg-[#8162F8] rounded-lg transition-colors"
           >
-            Inspect All {EMERGING_ALERTS.length} Emerging Alerts
+            View All {emergingAlerts.length} Rising Problems
           </button>
         </div>
       </section>
@@ -539,7 +670,7 @@ export function OverviewPage({
       />
 
       {/* Compact Cross-Channel De-duplication Showcase */}
-      <DeduplicationVisualizer clusters={DEDUPLICATED_CLUSTERS} compact />
+      <DeduplicationVisualizer clusters={deduplicatedClusters} compact />
     </div>
   );
 }
