@@ -18,6 +18,7 @@ from typing import Callable
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score, precision_score, recall_score
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
@@ -117,6 +118,16 @@ def train_all_models(data_dir: Path, model_dir: Path) -> None:
     issue_model = build_issue_candidates()[best_issue_name]()
     issue_model.fit(X_base, y_issue)
     joblib.dump(issue_model, model_dir / "issue_type_model.joblib")
+
+    # Fit 5-fold sigmoid probability calibrator on the same text features for reliable confidence scoring
+    X_base_mat = issue_model.named_steps["prep"].transform(X_base)
+    issue_calibrator = CalibratedClassifierCV(
+        LinearSVC(C=0.8, class_weight="balanced", random_state=42),
+        cv=5,
+        method="sigmoid",
+    )
+    issue_calibrator.fit(X_base_mat, y_issue)
+    joblib.dump(issue_calibrator, model_dir / "issue_calibrator.joblib")
 
     # Use out-of-fold issue predictions to build context features without leakage
     X_sec = add_issue_context_features(X_base, oof_issue, taxonomy)

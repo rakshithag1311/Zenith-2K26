@@ -5,26 +5,26 @@
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-navy-950: #070B16;
-  --color-navy-900: #0B1020;
-  --color-navy-850: #10172B;
-  --color-navy-800: #141D35;
-  --color-navy-700: #1D2847;
-  --color-violet-accent: #9275FF;
-  --color-cyan-accent: #42D9E8;
-  --color-coral-alert: #FF6B7A;
-  --color-amber-warn: #F5A623;
-  --color-emerald-ok: #34D399;
+  --color-olive-primary: #9CA764;
+  --color-cream-warm: #F1E8C7;
+  --color-olive-deep: #343D25;
+  --color-olive-dark: #20251C;
+  --color-sage-soft: #DCE2C4;
+  --color-card-cream: #FAF7EC;
+  --color-text-main: #303329;
+  --color-alert-terracotta: #B83B33;
+  --color-warn-ochre: #B86A1B;
+  --color-ok-botanical: #2E6F40;
 }
 
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   html {
-    background-color: #0B1020;
-    color: #E6ECF8;
+    background-color: #F1E8C7;
+    color: #303329;
     font-family: var(--font-sans);
     letter-spacing: 0.008em;
   }
@@ -39,61 +39,91 @@
   }
 }
 
-/* Subtle custom dark scrollbar */
+/* Subtle warm-cream & olive scrollbar */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: #0B1020;
+  background: #F1E8C7;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(52, 61, 37, 0.25);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(146, 117, 255, 0.45);
+  background: rgba(52, 61, 37, 0.48);
 }
 
-/* Selective glass surface for sticky headers and drawers */
+/* Selective frosted cream glass header */
 .glass-header {
-  background: rgba(11, 16, 32, 0.82);
+  background: rgba(241, 232, 199, 0.88);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
 
+/* Cream dashboard minimal cards with soft organic shadows */
 .surface-panel {
-  background: linear-gradient(180deg, rgba(20, 29, 53, 0.86) 0%, rgba(15, 22, 41, 0.94) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: #FAF7EC;
+  border: 1px solid #DCE2C4;
+  box-shadow: 0 8px 24px -14px rgba(32, 37, 28, 0.14), 0 1px 2px rgba(32, 37, 28, 0.04);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
 
 .surface-panel-elevated {
-  background: linear-gradient(180deg, rgba(24, 34, 62, 0.92) 0%, rgba(16, 23, 43, 0.96) 100%);
-  border: 1px solid rgba(146, 117, 255, 0.22);
-  box-shadow: 0 18px 42px -18px rgba(4, 8, 22, 0.72);
+  background: linear-gradient(180deg, #FAF7EC 0%, #F5F0DA 100%);
+  border: 1px solid #C6CE9E;
+  box-shadow: 0 16px 36px -18px rgba(32, 37, 28, 0.20), 0 2px 6px rgba(52, 61, 37, 0.06);
+}
+
+/* Dark-olive panels for Landing & Onboarding */
+.surface-dark-panel {
+  background: linear-gradient(180deg, rgba(52, 61, 37, 0.72) 0%, rgba(32, 37, 28, 0.92) 100%);
+  border: 1px solid rgba(220, 226, 196, 0.16);
+  box-shadow: 0 14px 34px -16px rgba(12, 15, 10, 0.65);
+}
+
+.surface-dark-elevated {
+  background: linear-gradient(165deg, rgba(52, 61, 37, 0.88) 0%, rgba(32, 37, 28, 0.96) 100%);
+  border: 1px solid rgba(156, 167, 100, 0.42);
+  box-shadow: 0 24px 52px -18px rgba(8, 10, 6, 0.78), inset 0 1px 0 rgba(241, 232, 199, 0.12);
 }
 
 /* Subtle radial atmosphere for Emerging Alerts hero */
 .emerging-radar-bg {
   background-image:
-    radial-gradient(ellipse 68% 55% at 15% 0%, rgba(255, 107, 122, 0.11), transparent 65%),
-    radial-gradient(ellipse 55% 45% at 88% 12%, rgba(146, 117, 255, 0.12), transparent 65%);
+    radial-gradient(ellipse 68% 55% at 15% 0%, rgba(184, 59, 51, 0.08), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 88% 12%, rgba(156, 167, 100, 0.22), transparent 65%);
 }
 
-/* Premium dark navy + cyan/blue SaaS landing atmosphere */
+/* Premium dark olive SaaS landing atmosphere */
 .hero-saas-bg {
-  background-color: #070C1B;
+  background-color: #20251C;
   background-image:
-    radial-gradient(ellipse 62% 48% at 18% 12%, rgba(66, 217, 232, 0.14), transparent 62%),
-    radial-gradient(ellipse 56% 50% at 82% 18%, rgba(59, 130, 246, 0.16), transparent 64%),
-    radial-gradient(ellipse 48% 40% at 50% 88%, rgba(99, 102, 241, 0.11), transparent 65%);
+    radial-gradient(ellipse 64% 48% at 16% 12%, rgba(156, 167, 100, 0.20), transparent 64%),
+    radial-gradient(ellipse 54% 48% at 84% 18%, rgba(52, 61, 37, 0.65), transparent 66%),
+    radial-gradient(ellipse 46% 38% at 50% 92%, rgba(241, 232, 199, 0.08), transparent 65%);
 }
 
 .hero-grid-pattern {
   background-image:
-    linear-gradient(to right, rgba(66, 217, 232, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(59, 130, 246, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgba(220, 226, 196, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(156, 167, 100, 0.055) 1px, transparent 1px);
   background-size: 44px 44px;
+}
+
+/* Subtle 3D perspective stage for landing cards & dioramas */
+.scene-3d-stage {
+  perspective: 1100px;
+}
+
+.card-3d-tilt {
+  transform-style: preserve-3d;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 320ms ease;
+}
+
+.card-3d-tilt:hover {
+  transform: translateY(-3px) rotateX(2deg) rotateY(-2deg);
 }
 
 @keyframes floatSlow {
@@ -101,7 +131,7 @@
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-8px);
+    transform: translateY(-7px);
   }
 }
 
@@ -110,21 +140,39 @@
     transform: translateY(0px) rotate(0deg);
   }
   50% {
-    transform: translateY(-6px) rotate(1.2deg);
+    transform: translateY(-6px) rotate(1.1deg);
   }
   75% {
-    transform: translateY(-3px) rotate(-0.8deg);
+    transform: translateY(-3px) rotate(-0.7deg);
+  }
+}
+
+@keyframes tilt3DOscillate {
+  0%, 100% {
+    transform: rotateX(6deg) rotateY(-8deg) translateY(0px);
+  }
+  50% {
+    transform: rotateX(2deg) rotateY(-3deg) translateY(-6px);
+  }
+}
+
+@keyframes orbitSlow {
+  from {
+    transform: rotateZ(0deg);
+  }
+  to {
+    transform: rotateZ(360deg);
   }
 }
 
 @keyframes glowPulse {
   0%, 100% {
-    opacity: 0.65;
+    opacity: 0.6;
     transform: scale(1);
   }
   50% {
-    opacity: 1;
-    transform: scale(1.06);
+    opacity: 0.95;
+    transform: scale(1.05);
   }
 }
 
@@ -176,6 +224,14 @@
   animation: floatSlow 5.6s ease-in-out 1.4s infinite;
 }
 
+.animate-tilt-3d {
+  animation: tilt3DOscillate 7.2s ease-in-out infinite;
+}
+
+.animate-orbit-slow {
+  animation: orbitSlow 24s linear infinite;
+}
+
 .animate-glow-pulse {
   transform-box: fill-box;
   transform-origin: center;
@@ -216,14 +272,14 @@
 @media print {
   body {
     background: #ffffff !important;
-    color: #0f172a !important;
+    color: #303329 !important;
   }
   .no-print {
     display: none !important;
   }
   .print-report {
     background: #ffffff !important;
-    color: #0f172a !important;
+    color: #303329 !important;
     border: none !important;
     box-shadow: none !important;
     padding: 0 !important;

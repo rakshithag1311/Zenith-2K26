@@ -3,6 +3,7 @@ import { CheckCircle2, Loader2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LoginPage } from './components/auth/LoginPage';
 import { ProfileModal } from './components/auth/ProfileModal';
+import { LandingPage } from './components/landing/LandingPage';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import {
@@ -25,7 +26,12 @@ import {
   OverviewMetricsResponse,
   useUserDashboard,
 } from './services/intelligenceService';
-import { ensureUserProfile, updateSupabaseActionStatus } from './services/supabaseDataService';
+import {
+  ensureUserProfile,
+  hasLocalOnboardingFlag,
+  markOnboardingComplete,
+  updateSupabaseActionStatus,
+} from './services/supabaseDataService';
 import {
   ActionItem,
   ActionStatus,
@@ -46,11 +52,26 @@ const REGION_NAMES: Record<RegionId, string> = {
   central: 'Central Region',
 };
 
+type UnauthRoute = 'landing' | 'login' | 'signup';
+
+function readUnauthRouteFromLocation(): UnauthRoute {
+  if (typeof window === 'undefined') return 'landing';
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  if (path === '/signup' || hash === '#/signup') return 'signup';
+  if (path === '/login' || hash === '#/login') return 'login';
+  return 'landing';
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authChecking, setAuthChecking] = useState(Boolean(supabase));
+  const [unauthRoute, setUnauthRoute] = useState<UnauthRoute>(() => readUnauthRouteFromLocation());
   const [profileOpen, setProfileOpen] = useState(false);
   const [onboardingJustCompleted, setOnboardingJustCompleted] = useState<BusinessOnboardingData | null>(null);
+  const [profileCheckedUserId, setProfileCheckedUserId] = useState<string | null>(null);
+  const [isReturningProfile, setIsReturningProfile] = useState(false);
+  const backfilledUsersRef = useRef<Set<string>>(new Set());
 
   const [activePage, setActivePage] = useState<NavPageId>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -77,6 +98,16 @@ export default function App() {
   };
 
   useEffect(() => {
+    const syncRoute = () => setUnauthRoute(readUnauthRouteFromLocation());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!supabase) {
       setAuthChecking(false);
       return;
@@ -87,6 +118,9 @@ export default function App() {
       if (!mounted) return;
       const initialSession = data.session ?? null;
       activeUserIdRef.current = initialSession?.user?.id ?? null;
+      if (initialSession && (window.location.pathname === '/login' || window.location.pathname === '/signup')) {
+        window.history.replaceState({}, '', '/');
+      }
       setSession(initialSession);
       setAuthChecking(false);
     });
@@ -97,9 +131,15 @@ export default function App() {
       const userChanged = nextUid !== activeUserIdRef.current;
       activeUserIdRef.current = nextUid;
 
+      if (nextSession && (window.location.pathname === '/login' || window.location.pathname === '/signup')) {
+        window.history.replaceState({}, '', '/');
+      }
+
       if (userChanged) {
         clearIntelligenceCache();
         setOnboardingJustCompleted(null);
+        setProfileCheckedUserId(null);
+        setIsReturningProfile(false);
         setLocalActionOverrides({});
         setExtraActions([]);
         setEscalatedAlertIds([]);
@@ -134,6 +174,8 @@ export default function App() {
     window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
     ensureUserProfile(session).then((prof) => {
       if (!active) return;
+      setIsReturningProfile(prof.isReturningUser);
+      setProfileCheckedUserId(session.user.id);
       if (!prof.ok && prof.error) {
         showToast(prof.error);
       }
@@ -175,6 +217,49 @@ export default function App() {
     };
   }, [session?.user?.id, region, dateRange]);
 
+  const currentSessionUserId = session?.user?.id ?? null;
+  const currentMeta = session?.user?.user_metadata ?? {};
+  const hasExistingWorkspaceData =
+    Boolean(currentSessionUserId) &&
+    ((userDashboard.userId === currentSessionUserId &&
+      (!userDashboard.isNewUser ||
+        userDashboard.feedbackEntries.length > 0 ||
+        userDashboard.actionItems.length > 0)) ||
+      (metrics !== null && !metrics.isNewUser && metrics.totalFeedback > 0));
+  const isAlreadyOnboarded =
+    Boolean(currentSessionUserId) &&
+    (Boolean(currentMeta.onboarding_completed) ||
+      Boolean(currentMeta.business_name) ||
+      Boolean(onboardingJustCompleted) ||
+      hasLocalOnboardingFlag(currentSessionUserId!) ||
+      hasExistingWorkspaceData ||
+      (profileCheckedUserId === currentSessionUserId && isReturningProfile));
+
+  // Silently persist onboarding_completed for returning users so future logins skip checks immediately
+  useEffect(() => {
+    if (!currentSessionUserId || !isAlreadyOnboarded || currentMeta.onboarding_completed) {
+      return;
+    }
+    if (backfilledUsersRef.current.has(currentSessionUserId)) {
+      return;
+    }
+    backfilledUsersRef.current.add(currentSessionUserId);
+    void markOnboardingComplete(currentSessionUserId);
+  }, [currentSessionUserId, isAlreadyOnboarded, currentMeta.onboarding_completed]);
+
+  const navigateToAuth = (mode: 'login' | 'signup' = 'login') => {
+    const nextPath = mode === 'signup' ? '/signup' : '/login';
+    window.history.pushState({}, '', nextPath);
+    setUnauthRoute(mode);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navigateToLanding = () => {
+    window.history.pushState({}, '', '/');
+    setUnauthRoute('landing');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleLogout = async () => {
     activeUserIdRef.current = null;
     clearIntelligenceCache();
@@ -188,6 +273,8 @@ export default function App() {
     setLocalActionOverrides({});
     setExtraActions([]);
     setActivePage('overview');
+    window.history.replaceState({}, '', '/');
+    setUnauthRoute('landing');
   };
 
   const actionItems = useMemo(() => {
@@ -211,15 +298,23 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#0B1020] text-slate-200 flex items-center justify-center gap-2.5 text-sm">
-        <Loader2 className="w-4 h-4 animate-spin text-[#42D9E8]" />
+      <div className="min-h-screen bg-[#20251C] text-[#FAF7EC] flex items-center justify-center gap-2.5 text-sm">
+        <Loader2 className="w-4 h-4 animate-spin text-[#9CA764]" />
         <span>Checking authentication session...</span>
       </div>
     );
   }
 
   if (!session) {
-    return <LoginPage />;
+    if (unauthRoute === 'landing') {
+      return <LandingPage onNavigateAuth={navigateToAuth} />;
+    }
+    return (
+      <LoginPage
+        initialMode={unauthRoute === 'signup' ? 'signup' : 'login'}
+        onBackToLanding={navigateToLanding}
+      />
+    );
   }
 
   const userEmail = session.user.email ?? 'user@pulseiq.app';
@@ -230,10 +325,23 @@ export default function App() {
     userEmail.split('@')[0];
   const authProvider = (session.user.app_metadata?.provider as string | undefined) ?? 'email';
 
-  const isOnboardingComplete = Boolean(meta.onboarding_completed) || Boolean(onboardingJustCompleted);
-  if (!isOnboardingComplete) {
+  const isCheckingWorkspace =
+    !isAlreadyOnboarded &&
+    (profileCheckedUserId !== session.user.id || userDashboard.userId !== session.user.id);
+
+  if (isCheckingWorkspace) {
+    return (
+      <div className="min-h-screen bg-[#F1E8C7] text-[#303329] flex items-center justify-center gap-2.5 text-sm">
+        <Loader2 className="w-4 h-4 animate-spin text-[#343D25]" />
+        <span>Loading your workspace...</span>
+      </div>
+    );
+  }
+
+  if (!isAlreadyOnboarded) {
     return (
       <WelcomeOnboardingPage
+        userId={session.user.id}
         userName={userName}
         userEmail={userEmail}
         onComplete={(data, goToFeedback) => {
@@ -428,7 +536,7 @@ export default function App() {
   ).length;
 
   return (
-    <div className="min-h-screen bg-[#0B1020] text-[#E6ECF8]">
+    <div className="min-h-screen bg-[#F1E8C7] text-[#303329]">
       <Sidebar
         activePage={activePage}
         onSelectPage={setActivePage}
@@ -545,14 +653,14 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 max-w-md bg-[#141D35] border border-[#42D9E8]/35 text-slate-100 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-xs no-print"
+          className="fixed bottom-5 right-5 z-50 max-w-md bg-[#343D25] border border-[#9CA764]/60 text-[#FAF7EC] px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-xs no-print"
         >
-          <CheckCircle2 className="w-4 h-4 text-[#42D9E8] shrink-0" />
+          <CheckCircle2 className="w-4 h-4 text-[#9CA764] shrink-0" />
           <span className="leading-snug">{toast}</span>
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="text-slate-400 hover:text-white ml-1 shrink-0"
+            className="text-[#DCE2C4] hover:text-[#FAF7EC] ml-1 shrink-0"
             aria-label="Dismiss notification"
           >
             <X className="w-3.5 h-3.5" />

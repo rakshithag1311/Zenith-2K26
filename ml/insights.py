@@ -29,10 +29,10 @@ CHANNEL_TO_UI = {
 }
 
 CHANNEL_COLORS = {
-    "Online Reviews": "#9275FF",
-    "App Ratings": "#42D9E8",
-    "Staff WhatsApp Notes": "#34D399",
-    "Call Centre": "#F5A623",
+    "Online Reviews": "#343D25",
+    "App Ratings": "#9CA764",
+    "Staff WhatsApp Notes": "#5D7041",
+    "Call Centre": "#B8863B",
 }
 
 DEPT_TO_UI = {
@@ -41,13 +41,14 @@ DEPT_TO_UI = {
     "Merchandising": "Merchandising",
     "Digital": "Digital",
     "HR": "HR",
+    "None (not actionable)": "None (not actionable)",
 }
 
 SEVERITY_COLORS = {
-    "Critical": "#FF6B7A",
-    "High": "#F5A623",
-    "Medium": "#9275FF",
-    "Low": "#42D9E8",
+    "Critical": "#B83B33",
+    "High": "#B86A1B",
+    "Medium": "#9CA764",
+    "Low": "#6A7B53",
 }
 
 POLICY_FLAG_MAP = {

@@ -24,20 +24,20 @@ export function SlideOverDrawer({ open, onClose, title, subtitle, children }: Sl
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={title}>
       <div
-        className="fixed inset-0 bg-[#050814]/70 backdrop-blur-xs transition-opacity"
+        className="fixed inset-0 bg-[#20251C]/60 backdrop-blur-xs transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
-      <aside className="relative z-10 w-full max-w-2xl h-full bg-[#0F162A] border-l border-white/10 shadow-2xl flex flex-col">
-        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-white/8">
+      <aside className="relative z-10 w-full max-w-2xl h-full bg-[#FAF7EC] border-l border-[#DCE2C4] shadow-2xl flex flex-col text-[#303329]">
+        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#DCE2C4] bg-[#F1E8C7]/55">
           <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-white tracking-tight truncate">{title}</h2>
-            {subtitle && <p className="text-xs text-slate-400 mt-1">{subtitle}</p>}
+            <h2 className="text-lg font-semibold text-[#303329] tracking-tight truncate">{title}</h2>
+            {subtitle && <p className="text-xs text-[#5A604D] mt-1">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/6 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#9275FF]"
+            className="p-2 rounded-lg text-[#5A604D] hover:text-[#303329] hover:bg-[#DCE2C4]/60 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#343D25]"
             aria-label="Close detail panel"
           >
             <X className="w-4 h-4" />

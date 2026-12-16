@@ -54,14 +54,37 @@ def predict_dataframe(
     )
 
 
+LOW_CONFIDENCE_THRESHOLD = 0.45
+_STOPWORDS = {
+    "in", "on", "at", "the", "a", "an", "is", "are", "was", "were", "to", "for",
+    "of", "and", "or", "no", "not", "it", "my", "this", "that", "with", "from",
+    "by", "be", "have", "has", "very", "too", "so", "me", "we", "you", "they",
+}
+
+
 @lru_cache(maxsize=4)
 def _load_models(model_dir_str: str):
     model_dir = Path(model_dir_str)
+    cal_path = model_dir / "issue_calibrator.joblib"
+    calibrator = joblib.load(cal_path) if cal_path.exists() else None
     return (
         joblib.load(model_dir / "issue_type_model.joblib"),
         joblib.load(model_dir / "severity_model.joblib"),
         joblib.load(model_dir / "actionable_model.joblib"),
+        calibrator,
     )
+
+
+def _count_matched_content_words(issue_model, text: str) -> int:
+    """Count non-stopword alphabetic tokens from `text` present in word_tfidf vocabulary."""
+    prep = issue_model.named_steps.get("prep")
+    if prep is None or "word_tfidf" not in prep.named_transformers_:
+        return 1
+    word_vec = prep.named_transformers_["word_tfidf"]
+    vocab = getattr(word_vec, "vocabulary_", {})
+    tokens = [t for t in word_vec.build_analyzer()(text) if " " not in t]
+    content_tokens = [t for t in tokens if len(t) >= 2 and t.isalpha() and t not in _STOPWORDS]
+    return sum(1 for t in content_tokens if t in vocab)
 
 
 def predict_single_with_confidence(
@@ -70,18 +93,46 @@ def predict_single_with_confidence(
     taxonomy_df: pd.DataFrame,
     model_dir: Path,
 ) -> dict:
-    """Predict a single feedback row and compute a margin-based confidence score (0..1)."""
-    issue_model, sev_model, act_model = _load_models(str(model_dir.resolve()))
+    """Predict a single feedback row with calibrated probability and low-confidence handling."""
+    issue_model, sev_model, act_model, calibrator = _load_models(str(model_dir.resolve()))
 
     X_base = prepare_feature_frame(fb_row, stores_df)
     pred_issue = issue_model.predict(X_base)
+    best_issue_id = str(pred_issue[0])
 
-    # Compute confidence from top-1 vs top-2 LinearSVC decision margin gap
-    scores = issue_model.decision_function(X_base)[0]
-    sorted_scores = np.sort(np.asarray(scores, dtype=float))
-    margin_gap = float(sorted_scores[-1] - sorted_scores[-2]) if len(sorted_scores) >= 2 else float(sorted_scores[-1])
-    confidence = float(1.0 / (1.0 + np.exp(-2.2 * max(0.0, margin_gap) - 0.6)))
-    confidence = round(min(0.99, max(0.50, confidence)), 3)
+    scores = np.asarray(issue_model.decision_function(X_base)[0], dtype=float)
+    top_idx = int(np.argmax(scores))
+    top_score = float(scores[top_idx])
+
+    if calibrator is not None:
+        X_mat = issue_model.named_steps["prep"].transform(X_base)
+        probs = calibrator.predict_proba(X_mat)[0]
+        cal_classes = list(calibrator.classes_)
+        cal_idx = cal_classes.index(best_issue_id) if best_issue_id in cal_classes else int(np.argmax(probs))
+        raw_conf = float(probs[cal_idx])
+    else:
+        raw_conf = float(1.0 / (1.0 + np.exp(-2.0 * top_score)))
+
+    if top_score < 0.0:
+        raw_conf *= float(np.exp(1.5 * top_score))
+
+    raw_text = str(fb_row["text"].iloc[0]) if "text" in fb_row.columns and not fb_row.empty else ""
+    matched_content = _count_matched_content_words(issue_model, raw_text)
+    if matched_content == 0:
+        raw_conf = min(raw_conf, 0.25)
+
+    confidence = round(min(0.99, max(0.01, raw_conf)), 3)
+    is_low_confidence = bool(confidence < LOW_CONFIDENCE_THRESHOLD or matched_content == 0)
+
+    if is_low_confidence:
+        return {
+            "issue_type_id": "UNCERTAIN",
+            "suggested_issue_type_id": best_issue_id,
+            "severity": "low",
+            "actionable": 0,
+            "confidence": confidence,
+            "is_low_confidence": True,
+        }
 
     X_sec = add_issue_context_features(X_base, pred_issue, taxonomy_df)
     pred_sev_raw = sev_model.predict(X_sec)
@@ -91,10 +142,12 @@ def predict_single_with_confidence(
     pred_act = apply_actionable_guardrail(pred_act_raw, pred_issue)
 
     return {
-        "issue_type_id": str(pred_issue[0]),
+        "issue_type_id": best_issue_id,
+        "suggested_issue_type_id": best_issue_id,
         "severity": str(pred_sev[0]),
         "actionable": int(pred_act[0]),
         "confidence": confidence,
+        "is_low_confidence": False,
     }
 
 

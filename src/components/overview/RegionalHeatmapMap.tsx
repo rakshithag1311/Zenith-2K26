@@ -40,7 +40,7 @@ export function RegionalHeatmapMap({
 
   if (loading || storeMapNodes.length === 0) {
     return (
-      <section className="surface-panel rounded-xl p-6 text-xs text-slate-400">
+      <section className="surface-panel rounded-xl p-6 text-xs text-[#5A604D]">
         {loading ? 'Loading authorized store map & regional heatmap...' : 'Shared store heatmap unavailable.'}
       </section>
     );
@@ -57,40 +57,38 @@ export function RegionalHeatmapMap({
 
   const getCellStyle = (risk: number, sentiment: number, mode: MatrixMetricMode) => {
     if (mode === 'sentiment') {
-      if (sentiment < 45) return 'bg-[#FF6B7A]/26 text-[#FFD3D8] border-[#FF6B7A]/35';
-      if (sentiment < 58) return 'bg-[#F5A623]/20 text-[#FFE2B0] border-[#F5A623]/30';
-      if (sentiment < 68) return 'bg-[#9275FF]/18 text-[#DDD3FF] border-[#9275FF]/30';
-      return 'bg-[#34D399]/18 text-[#B9F6DE] border-[#34D399]/30';
+      if (sentiment < 45) return 'bg-[#B83B33]/14 text-[#7F231D] border-[#B83B33]/35';
+      if (sentiment < 58) return 'bg-[#B86A1B]/14 text-[#7A4510] border-[#B86A1B]/30';
+      if (sentiment < 68) return 'bg-[#9CA764]/28 text-[#303329] border-[#9CA764]/45';
+      return 'bg-[#DCE2C4]/80 text-[#2E6F40] border-[#9CA764]/50';
     }
-    // riskScore or predDelta
-    if (risk >= 80) return 'bg-[#FF6B7A]/28 text-[#FFD6DB] border-[#FF6B7A]/40';
-    if (risk >= 65) return 'bg-[#F5A623]/22 text-[#FFE3B4] border-[#F5A623]/30';
-    if (risk >= 50) return 'bg-[#9275FF]/20 text-[#E0D6FF] border-[#9275FF]/30';
-    return 'bg-[#42D9E8]/12 text-[#BCEFF5] border-[#42D9E8]/22';
+    if (risk >= 80) return 'bg-[#B83B33]/16 text-[#7F231D] border-[#B83B33]/35';
+    if (risk >= 65) return 'bg-[#B86A1B]/15 text-[#7A4510] border-[#B86A1B]/30';
+    if (risk >= 50) return 'bg-[#9CA764]/28 text-[#303329] border-[#9CA764]/45';
+    return 'bg-[#DCE2C4]/70 text-[#343D25] border-[#DCE2C4]';
   };
 
   return (
     <section className="surface-panel rounded-xl overflow-hidden">
-      <div className="px-6 py-4 border-b border-white/8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="px-6 py-4 border-b border-[#DCE2C4] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-white tracking-tight">
+          <h2 className="text-base font-semibold text-[#303329] tracking-tight">
             Market Sentiment &amp; Predictive Regional Risk Heatmap
           </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs text-[#5A604D] mt-0.5">
             Dynamic cross-regional sentiment drift and 14-day predictive risk modeling across 248 retail stores.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Mode Switcher */}
-          <div className="inline-flex items-center p-1 bg-[#0B1020] border border-white/8 rounded-lg">
+          <div className="inline-flex items-center p-1 bg-[#F1E8C7] border border-[#DCE2C4] rounded-lg">
             <button
               type="button"
               onClick={() => setViewMode('heatmap')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                 viewMode === 'heatmap'
-                  ? 'bg-[#9275FF] text-white'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-[#343D25] text-[#FAF7EC]'
+                  : 'text-[#5A604D] hover:text-[#303329]'
               }`}
             >
               Sentiment &amp; Risk Matrix
@@ -100,8 +98,8 @@ export function RegionalHeatmapMap({
               onClick={() => setViewMode('map')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                 viewMode === 'map'
-                  ? 'bg-[#9275FF] text-white'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-[#343D25] text-[#FAF7EC]'
+                  : 'text-[#5A604D] hover:text-[#303329]'
               }`}
             >
               Interactive Store Map
@@ -128,8 +126,8 @@ export function RegionalHeatmapMap({
                   onClick={() => setMetricMode(m.id)}
                   className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
                     metricMode === m.id
-                      ? 'bg-[#42D9E8]/14 border-[#42D9E8]/40 text-[#42D9E8]'
-                      : 'bg-transparent border-white/8 text-slate-400 hover:text-slate-200'
+                      ? 'bg-[#9CA764]/28 border-[#9CA764] text-[#20251C]'
+                      : 'bg-[#F1E8C7]/50 border-[#DCE2C4] text-[#5A604D] hover:text-[#303329]'
                   }`}
                 >
                   {m.label}
@@ -137,7 +135,7 @@ export function RegionalHeatmapMap({
               ))}
             </div>
 
-            <div className="text-xs text-slate-400">
+            <div className="text-xs text-[#5A604D]">
               Click any regional column to filter dashboard scope
             </div>
           </div>
@@ -147,7 +145,7 @@ export function RegionalHeatmapMap({
             <table className="w-full border-separate border-spacing-1.5 min-w-[640px]">
               <thead>
                 <tr>
-                  <th className="text-left text-xs font-medium text-slate-400 pb-2 pl-2 w-56">
+                  <th className="text-left text-xs font-medium text-[#5A604D] pb-2 pl-2 w-56">
                     Operational Theme
                   </th>
                   {REGIONS_ORDER.map((reg) => {
@@ -159,8 +157,8 @@ export function RegionalHeatmapMap({
                           onClick={() => onSelectRegion(active ? 'all' : reg.id)}
                           className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                             active
-                              ? 'bg-[#9275FF]/20 text-[#C4B5FD]'
-                              : 'text-slate-300 hover:text-white hover:bg-white/6'
+                              ? 'bg-[#343D25] text-[#FAF7EC]'
+                              : 'text-[#303329] hover:bg-[#DCE2C4]/70'
                           }`}
                         >
                           {reg.label}
@@ -174,8 +172,8 @@ export function RegionalHeatmapMap({
                 {regionalHeatmap.map((row) => (
                   <tr key={row.theme}>
                     <td className="py-1 pl-2 pr-3">
-                      <div className="text-xs font-medium text-slate-100">{row.theme}</div>
-                      <div className="text-[11px] text-slate-500">{row.department}</div>
+                      <div className="text-xs font-medium text-[#303329]">{row.theme}</div>
+                      <div className="text-[11px] text-[#5A604D]">{row.department}</div>
                     </td>
                     {REGIONS_ORDER.map((reg) => {
                       const cell = row.cells[reg.id];
@@ -215,7 +213,7 @@ export function RegionalHeatmapMap({
                             <div className="font-mono tabular-nums text-sm font-semibold leading-none">
                               {primaryDisplay}
                             </div>
-                            <div className="font-mono tabular-nums text-[10px] opacity-80 mt-1">
+                            <div className="font-mono tabular-nums text-[10px] opacity-85 mt-1">
                               {cell.volume} rpts · {cell.predDelta}
                             </div>
                           </button>
@@ -229,34 +227,34 @@ export function RegionalHeatmapMap({
           </div>
 
           {/* Live Inspection Strip below Matrix */}
-          <div className="mt-4 pt-4 border-t border-white/8 flex flex-wrap items-center justify-between gap-4 text-xs">
+          <div className="mt-4 pt-4 border-t border-[#DCE2C4] flex flex-wrap items-center justify-between gap-4 text-xs">
             {hoveredCell ? (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-300">
-                <span className="font-semibold text-white">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#5A604D]">
+                <span className="font-semibold text-[#303329]">
                   {hoveredCell.theme} · {hoveredCell.regionLabel} Region
                 </span>
-                <span className="text-slate-500">/</span>
+                <span className="opacity-50">/</span>
                 <span className="font-mono tabular-nums">
-                  Risk Index <strong className="text-[#FF6B7A]">{hoveredCell.riskScore}</strong>
+                  Risk Index <strong className="text-[#B83B33]">{hoveredCell.riskScore}</strong>
                 </span>
-                <span className="text-slate-500">·</span>
+                <span className="opacity-50">·</span>
                 <span className="font-mono tabular-nums">
-                  Sentiment <strong className="text-[#42D9E8]">{hoveredCell.sentiment}/100</strong>
+                  Sentiment <strong className="text-[#2E6F40]">{hoveredCell.sentiment}/100</strong>
                 </span>
-                <span className="text-slate-500">·</span>
+                <span className="opacity-50">·</span>
                 <span className="font-mono tabular-nums">
-                  14d Forecast <strong className="text-[#9275FF]">{hoveredCell.predDelta}</strong>
+                  14d Forecast <strong className="text-[#343D25]">{hoveredCell.predDelta}</strong>
                 </span>
               </div>
             ) : (
-              <span className="text-slate-400">
+              <span className="text-[#5A604D]">
                 Hover or select any heatmap cell to inspect predictive trend delta and regional sentiment pressure.
               </span>
             )}
             <button
               type="button"
               onClick={onNavigateToEmerging}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#42D9E8] hover:text-white transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#343D25] hover:text-[#20251C] transition-colors whitespace-nowrap"
             >
               <span>Inspect store-level surges</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -266,39 +264,36 @@ export function RegionalHeatmapMap({
       ) : (
         /* Interactive India Retail Footprint Store Map */
         <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          <div className="lg:col-span-7 relative bg-[#0B1020] border border-white/8 rounded-xl p-4 min-h-[340px] flex items-center justify-center overflow-hidden">
+          <div className="lg:col-span-7 relative bg-[#20251C] border border-[#343D25] rounded-xl p-4 min-h-[340px] flex items-center justify-center overflow-hidden">
             <svg
               viewBox="0 0 100 100"
               className="w-full max-w-[400px] h-[320px]"
               role="img"
               aria-label="Interactive regional store risk map across India"
             >
-              {/* Stylized India Geospatial Silhouette */}
               <path
                 d="M39,8 L47,10 L53,16 L51,23 L59,28 L68,31 L77,36 L85,35 L89,40 L82,47 L75,49 L71,56 L62,64 L57,74 L52,86 L46,93 L41,87 L36,75 L31,64 L25,55 L20,47 L23,41 L18,37 L24,31 L30,24 L33,15 Z"
-                fill="rgba(146, 117, 255, 0.06)"
-                stroke="rgba(146, 117, 255, 0.28)"
+                fill="rgba(156, 167, 100, 0.14)"
+                stroke="rgba(241, 232, 199, 0.42)"
                 strokeWidth="0.7"
               />
-              {/* Subtle Coordinate Gridlines */}
               {[25, 50, 75].map((pos) => (
                 <g key={pos}>
-                  <line x1={pos} y1="6" x2={pos} y2="94" stroke="rgba(255,255,255,0.04)" strokeWidth="0.3" />
-                  <line x1="12" y1={pos} x2="90" y2={pos} stroke="rgba(255,255,255,0.04)" strokeWidth="0.3" />
+                  <line x1={pos} y1="6" x2={pos} y2="94" stroke="rgba(220,226,196,0.08)" strokeWidth="0.3" />
+                  <line x1="12" y1={pos} x2="90" y2={pos} stroke="rgba(220,226,196,0.08)" strokeWidth="0.3" />
                 </g>
               ))}
 
-              {/* Store Nodes */}
               {visibleStores.map((store) => {
                 const isSelected = selectedStore.storeId === store.storeId;
                 const fill =
                   store.severity === 'Critical'
-                    ? '#FF6B7A'
+                    ? '#D96B5C'
                     : store.severity === 'High'
-                      ? '#F5A623'
+                      ? '#D99B4E'
                       : store.severity === 'Medium'
-                        ? '#9275FF'
-                        : '#42D9E8';
+                        ? '#9CA764'
+                        : '#F1E8C7';
                 const radius = store.emergingCount > 0 ? 3.2 : 2.3;
 
                 return (
@@ -315,7 +310,7 @@ export function RegionalHeatmapMap({
                         fill="none"
                         stroke={fill}
                         strokeWidth="0.6"
-                        strokeOpacity="0.85"
+                        strokeOpacity="0.9"
                       />
                     )}
                     <circle
@@ -323,14 +318,14 @@ export function RegionalHeatmapMap({
                       cy={store.y}
                       r={radius}
                       fill={fill}
-                      fillOpacity={isSelected ? 1 : 0.85}
-                      stroke="#0B1020"
+                      fillOpacity={isSelected ? 1 : 0.88}
+                      stroke="#20251C"
                       strokeWidth="0.6"
                     />
                     <text
                       x={store.x + 4.2}
                       y={store.y + 1.2}
-                      fill={isSelected ? '#FFFFFF' : '#94A3B8'}
+                      fill={isSelected ? '#FAF7EC' : '#DCE2C4'}
                       fontSize="2.9"
                       fontFamily="JetBrains Mono, monospace"
                       fontWeight={isSelected ? '600' : '400'}
@@ -342,56 +337,56 @@ export function RegionalHeatmapMap({
               })}
             </svg>
 
-            <div className="absolute bottom-3 left-4 flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
+            <div className="absolute bottom-3 left-4 flex flex-wrap items-center gap-4 text-[11px] text-[#DCE2C4]">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#FF6B7A]" /> Critical
+                <span className="w-2 h-2 rounded-full bg-[#D96B5C]" /> Critical
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#F5A623]" /> High
+                <span className="w-2 h-2 rounded-full bg-[#D99B4E]" /> High
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#9275FF]" /> Medium
+                <span className="w-2 h-2 rounded-full bg-[#9CA764]" /> Medium
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#42D9E8]" /> Nominal
+                <span className="w-2 h-2 rounded-full bg-[#F1E8C7]" /> Nominal
               </span>
             </div>
           </div>
 
           {/* Selected Store Telemetry Card */}
-          <div className="lg:col-span-5 flex flex-col justify-between bg-[#0E1529] border border-white/8 rounded-xl p-5">
+          <div className="lg:col-span-5 flex flex-col justify-between bg-[#F1E8C7]/65 border border-[#DCE2C4] rounded-xl p-5">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 text-xs font-mono text-[#42D9E8]">
+                <div className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-[#343D25]">
                   <MapPin className="w-3.5 h-3.5" />
                   <span>{selectedStore.storeId}</span>
                 </div>
                 <SeverityText severity={selectedStore.severity} />
               </div>
 
-              <h3 className="text-lg font-semibold text-white mt-2">{selectedStore.name}</h3>
-              <p className="text-xs text-slate-400 mt-0.5 capitalize">
+              <h3 className="text-lg font-semibold text-[#303329] mt-2">{selectedStore.name}</h3>
+              <p className="text-xs text-[#5A604D] mt-0.5 capitalize">
                 {selectedStore.city} · {selectedStore.region} Region
               </p>
 
-              <div className="grid grid-cols-3 gap-3 mt-5 pt-4 border-t border-white/8">
+              <div className="grid grid-cols-3 gap-3 mt-5 pt-4 border-t border-[#DCE2C4]">
                 <div>
-                  <div className="text-[11px] text-slate-400">Feedback (7d)</div>
-                  <div className="text-base font-semibold font-mono tabular-nums text-white mt-0.5">
+                  <div className="text-[11px] text-[#5A604D]">Feedback (7d)</div>
+                  <div className="text-base font-semibold font-mono tabular-nums text-[#303329] mt-0.5">
                     {selectedStore.feedbackCount}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-400">Sentiment</div>
-                  <div className="text-base font-semibold font-mono tabular-nums text-[#42D9E8] mt-0.5">
+                  <div className="text-[11px] text-[#5A604D]">Sentiment</div>
+                  <div className="text-base font-semibold font-mono tabular-nums text-[#343D25] mt-0.5">
                     {selectedStore.sentimentScore}/100
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-400">14d Forecast</div>
+                  <div className="text-[11px] text-[#5A604D]">14d Forecast</div>
                   <div
                     className={`text-base font-semibold font-mono tabular-nums mt-0.5 ${
-                      selectedStore.predictedRiskDelta > 20 ? 'text-[#FF6B7A]' : 'text-[#34D399]'
+                      selectedStore.predictedRiskDelta > 20 ? 'text-[#B83B33]' : 'text-[#2E6F40]'
                     }`}
                   >
                     {selectedStore.predictedRiskDelta > 0 ? '+' : ''}
@@ -400,14 +395,14 @@ export function RegionalHeatmapMap({
                 </div>
               </div>
 
-              <div className="mt-5 pt-4 border-t border-white/8 space-y-2">
-                <div className="text-[11px] text-slate-400">Primary Operational Signal</div>
-                <div className="text-sm font-medium text-white flex items-start gap-2">
-                  <Flame className="w-4 h-4 text-[#FF6B7A] shrink-0 mt-0.5" />
+              <div className="mt-5 pt-4 border-t border-[#DCE2C4] space-y-2">
+                <div className="text-[11px] text-[#5A604D]">Primary Operational Signal</div>
+                <div className="text-sm font-medium text-[#303329] flex items-start gap-2">
+                  <Flame className="w-4 h-4 text-[#B83B33] shrink-0 mt-0.5" />
                   <span>{selectedStore.topIssue}</span>
                 </div>
-                <div className="text-xs text-slate-400 flex items-center gap-1.5 pt-1">
-                  <TrendingUp className="w-3.5 h-3.5 text-[#9275FF]" />
+                <div className="text-xs text-[#5A604D] flex items-center gap-1.5 pt-1">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#343D25]" />
                   <span>
                     {selectedStore.emergingCount > 0
                       ? `${selectedStore.emergingCount} active emerging store-level anomaly`
@@ -417,18 +412,18 @@ export function RegionalHeatmapMap({
               </div>
             </div>
 
-            <div className="mt-6 pt-4 border-t border-white/8 flex items-center justify-between gap-2">
+            <div className="mt-6 pt-4 border-t border-[#DCE2C4] flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => onSelectRegion(selectedStore.region)}
-                className="text-xs font-medium text-slate-300 hover:text-white transition-colors"
+                className="text-xs font-medium text-[#5A604D] hover:text-[#303329] transition-colors"
               >
                 Filter to {selectedStore.region} region
               </button>
               <button
                 type="button"
                 onClick={onNavigateToEmerging}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#9275FF] hover:bg-[#8263FA] rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors whitespace-nowrap"
               >
                 <span>Open Early Warning</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />

@@ -123,6 +123,8 @@ def _require_authenticated_user(authorization: Optional[str]) -> tuple[str, Dict
         user = verify_user_jwt(token)
         return token, user
     except SupabaseRLSBlockedError as exc:
+        if exc.status_code == 503:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         raise HTTPException(status_code=401, detail=f"Invalid or expired session: {exc}") from exc
 
 
@@ -645,7 +647,8 @@ def predict_single_feedback(
         ]
     )
     pred = predict_single_with_confidence(row_df, stores_df, taxonomy_df, MODEL_DIR)
-    tax_match = taxonomy_df[taxonomy_df["issue_type_id"] == pred["issue_type_id"]].iloc[0]
+    suggested_id = pred.get("suggested_issue_type_id") or pred["issue_type_id"]
+    tax_match = taxonomy_df[taxonomy_df["issue_type_id"] == suggested_id].iloc[0]
 
     resolved_sid = recover_store_ids(row_df, stores_df).iloc[0] or req.store_id or None
     resolved_region = req.region
@@ -654,18 +657,31 @@ def predict_single_feedback(
         if not sm_match.empty:
             resolved_region = str(sm_match["region"].iloc[0])
 
-    ui_dept = DEPT_TO_UI.get(str(tax_match["owner_function"]), str(tax_match["owner_function"]))
-    esc_rule = escalation_rule_label(pred["severity"], tax_match["policy_severity_floor"])
-    issue_label = f"{pred['issue_type_id']}: {tax_match['issue_type']}"
+    is_low_conf = bool(pred.get("is_low_confidence"))
+    if is_low_conf:
+        issue_name = "Uncertain / Low Confidence (Needs Manual Review)"
+        owner_fn = "Needs Manual Review"
+        ui_dept = "Needs Manual Review"
+        esc_rule = "Needs Manual Review"
+        issue_label = "UNCERTAIN: Low Confidence (Needs Manual Review)"
+    else:
+        issue_name = str(tax_match["issue_type"])
+        owner_fn = str(tax_match["owner_function"])
+        ui_dept = DEPT_TO_UI.get(owner_fn, owner_fn)
+        esc_rule = escalation_rule_label(pred["severity"], tax_match["policy_severity_floor"])
+        issue_label = f"{pred['issue_type_id']}: {issue_name}"
 
     response = {
         "issue_type_id": pred["issue_type_id"],
-        "issue_name": tax_match["issue_type"],
-        "owner_function": tax_match["owner_function"],
+        "issue_name": issue_name,
+        "owner_function": owner_fn,
         "department": ui_dept,
         "severity": pred["severity"],
         "actionable": int(pred["actionable"]),
         "confidence": pred["confidence"],
+        "is_low_confidence": is_low_conf,
+        "suggested_issue_type_id": suggested_id,
+        "suggested_issue_name": str(tax_match["issue_type"]),
         "escalation_rule": esc_rule,
         "resolved_store_id": resolved_sid,
         "resolved_region": resolved_region,

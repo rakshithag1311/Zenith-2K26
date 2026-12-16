@@ -89,6 +89,8 @@ def _request_json(
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", errors="replace")
         raise SupabaseRLSBlockedError(exc.code, f"Supabase HTTP {exc.code}: {err_body}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise SupabaseRLSBlockedError(503, f"Supabase network/TLS error: {exc}") from exc
 
 
 def verify_user_jwt(access_token: str) -> Dict[str, Any]:

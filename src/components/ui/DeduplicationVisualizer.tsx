@@ -22,15 +22,15 @@ export function DeduplicationVisualizer({
 
   return (
     <section className="surface-panel rounded-xl overflow-hidden">
-      <div className="px-6 py-4 border-b border-white/8 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-6 py-4 border-b border-[#DCE2C4] flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <GitMerge className="w-4 h-4 text-[#42D9E8]" aria-hidden="true" />
-            <h3 className="text-base font-semibold text-white tracking-tight">
+            <GitMerge className="w-4 h-4 text-[#343D25]" aria-hidden="true" />
+            <h3 className="text-base font-semibold text-[#303329] tracking-tight">
               Cross-Channel Feedback De-duplication
             </h3>
           </div>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs text-[#5A604D] mt-0.5">
             Semantic entity matching merges multi-channel reports of the same store incident into a single canonical record.
           </p>
         </div>
@@ -40,7 +40,7 @@ export function DeduplicationVisualizer({
             <button
               type="button"
               onClick={() => setExpandedAll((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#303329] bg-[#F1E8C7] hover:bg-[#DCE2C4] border border-[#DCE2C4] rounded-lg transition-colors whitespace-nowrap"
             >
               {expandedAll ? (
                 <>
@@ -59,7 +59,7 @@ export function DeduplicationVisualizer({
       </div>
 
       {/* Incident Selector Tabs */}
-      <div className="px-6 py-3 border-b border-white/6 flex items-center gap-2 overflow-x-auto">
+      <div className="px-6 py-3 border-b border-[#DCE2C4] flex items-center gap-2 overflow-x-auto bg-[#F1E8C7]/45">
         {clusters.map((cluster) => {
           const isActive = cluster.mergedIncidentId === activeCluster.mergedIncidentId;
           return (
@@ -69,17 +69,17 @@ export function DeduplicationVisualizer({
               onClick={() => setSelectedId(cluster.mergedIncidentId)}
               className={`px-3 py-2 rounded-lg text-left transition-colors shrink-0 border ${
                 isActive
-                  ? 'bg-[#9275FF]/14 border-[#9275FF]/40 text-white'
-                  : 'bg-transparent border-transparent hover:bg-white/5 text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#343D25] border-[#343D25] text-[#FAF7EC]'
+                  : 'bg-[#FAF7EC] border-[#DCE2C4] hover:border-[#9CA764] text-[#5A604D] hover:text-[#303329]'
               }`}
             >
               <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
-                <span className={isActive ? 'text-[#42D9E8] font-semibold' : 'text-slate-300'}>
+                <span className={isActive ? 'text-[#DCE2C4] font-semibold' : 'text-[#343D25] font-semibold'}>
                   {cluster.mergedIncidentId}
                 </span>
-                <span className="text-slate-500">·</span>
+                <span className="opacity-60">·</span>
                 <span>{cluster.storeId}</span>
-                <span className="text-slate-500">·</span>
+                <span className="opacity-60">·</span>
                 <span>{cluster.matchedCount} channels</span>
               </div>
               <div className="text-xs mt-0.5 max-w-[220px] truncate">{cluster.canonicalIssue}</div>
@@ -89,38 +89,38 @@ export function DeduplicationVisualizer({
       </div>
 
       {/* Canonical Summary Bar */}
-      <div className="px-6 py-4 grid grid-cols-1 md:grid-cols-12 gap-5 items-center bg-[#0D1428]/60">
+      <div className="px-6 py-4 grid grid-cols-1 md:grid-cols-12 gap-5 items-center bg-[#F1E8C7]/55">
         <div className="md:col-span-5">
-          <div className="text-xs text-slate-400">
-            Merged Incident <span className="font-mono text-[#42D9E8]">{activeCluster.mergedIncidentId}</span>
-            <span className="mx-1.5 text-slate-600">·</span>
-            <span className="font-mono text-slate-300">{activeCluster.storeId}</span>
-            <span className="mx-1.5 text-slate-600">·</span>
+          <div className="text-xs text-[#5A604D]">
+            Merged Incident <span className="font-mono font-semibold text-[#343D25]">{activeCluster.mergedIncidentId}</span>
+            <span className="mx-1.5 opacity-50">·</span>
+            <span className="font-mono text-[#303329]">{activeCluster.storeId}</span>
+            <span className="mx-1.5 opacity-50">·</span>
             <span>{activeCluster.storeName}</span>
           </div>
-          <h4 className="text-sm font-semibold text-white mt-1">{activeCluster.canonicalIssue}</h4>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-slate-400">
+          <h4 className="text-sm font-semibold text-[#303329] mt-1">{activeCluster.canonicalIssue}</h4>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-[#5A604D]">
             <SeverityText severity={activeCluster.severity} />
             <span aria-hidden="true">·</span>
             <span>{activeCluster.department}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums text-slate-300">
+            <span className="font-mono tabular-nums text-[#303329]">
               {activeCluster.similarityConfidence.toFixed(1)}% similarity confidence
             </span>
           </div>
         </div>
 
-        <div className="md:col-span-4 grid grid-cols-2 gap-4 border-t md:border-t-0 md:border-l border-white/8 pt-3 md:pt-0 md:pl-5">
+        <div className="md:col-span-4 grid grid-cols-2 gap-4 border-t md:border-t-0 md:border-l border-[#DCE2C4] pt-3 md:pt-0 md:pl-5">
           <div>
-            <div className="text-xs text-slate-400">Matched Reports</div>
-            <div className="text-xl font-semibold font-mono tabular-nums text-white mt-0.5">
+            <div className="text-xs text-[#5A604D]">Matched Reports</div>
+            <div className="text-xl font-semibold font-mono tabular-nums text-[#303329] mt-0.5">
               {activeCluster.matchedCount}{' '}
-              <span className="text-xs font-sans font-normal text-slate-400">→ 1 incident</span>
+              <span className="text-xs font-sans font-normal text-[#5A604D]">→ 1 incident</span>
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-400">Related Channels</div>
-            <div className="text-xs text-slate-200 mt-1 leading-relaxed">
+            <div className="text-xs text-[#5A604D]">Related Channels</div>
+            <div className="text-xs text-[#303329] mt-1 leading-relaxed">
               {activeCluster.channels.join(' · ')}
             </div>
           </div>
@@ -131,18 +131,18 @@ export function DeduplicationVisualizer({
             <button
               type="button"
               onClick={() => onInspectIncident(activeCluster)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#9275FF] hover:bg-[#8263FA] rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors whitespace-nowrap"
             >
               <span>Inspect Merged Record</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           ) : (
             <div className="text-right">
-              <div className="inline-flex items-center gap-1.5 text-xs text-[#34D399]">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2E6F40]">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>Duplicate noise suppressed</span>
               </div>
-              <div className="text-xs font-mono tabular-nums text-slate-400 mt-0.5">
+              <div className="text-xs font-mono tabular-nums text-[#5A604D] mt-0.5">
                 {activeCluster.matchedCount - 1} duplicate alerts prevented
               </div>
             </div>
@@ -152,50 +152,50 @@ export function DeduplicationVisualizer({
 
       {/* Fusion Trace Diagram */}
       {expandedAll && (
-        <div className="px-6 py-5 border-t border-white/8">
+        <div className="px-6 py-5 border-t border-[#DCE2C4]">
           <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-              <Layers className="w-3.5 h-3.5 text-[#9275FF]" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-xs font-medium text-[#303329]">
+              <Layers className="w-3.5 h-3.5 text-[#343D25]" aria-hidden="true" />
               <span>Source References Fused into {activeCluster.mergedIncidentId}</span>
             </div>
-            <span className="text-xs font-mono tabular-nums text-slate-400">
+            <span className="text-xs font-mono tabular-nums text-[#5A604D]">
               Window: {activeCluster.firstReportedAt} → {activeCluster.lastReportedAt}
             </span>
           </div>
 
-          <div className="divide-y divide-white/6 border-t border-b border-white/6">
+          <div className="divide-y divide-[#DCE2C4] border-t border-b border-[#DCE2C4]">
             {activeCluster.sources.map((src) => (
               <div
                 key={src.id}
-                className="py-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3 items-start hover:bg-white/[0.02] transition-colors"
+                className="py-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3 items-start hover:bg-[#F1E8C7]/45 transition-colors"
               >
                 <div className="lg:col-span-3">
-                  <div className="text-xs font-semibold text-white">{src.channel}</div>
-                  <div className="text-xs text-slate-400 mt-0.5">
+                  <div className="text-xs font-semibold text-[#303329]">{src.channel}</div>
+                  <div className="text-xs text-[#5A604D] mt-0.5">
                     {src.reporterType} · <span className="font-mono">{src.id}</span>
                   </div>
-                  <div className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                  <div className="text-xs text-[#5A604D] font-mono tabular-nums mt-0.5">
                     {src.timestamp} · {src.language}
                   </div>
                 </div>
 
                 <div className="lg:col-span-7 space-y-1">
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    <span className="text-slate-500">Original: </span>"{src.originalText}"
+                  <p className="text-xs text-[#303329] leading-relaxed">
+                    <span className="text-[#5A604D]">Original: </span>"{src.originalText}"
                   </p>
-                  <p className="text-xs text-[#42D9E8]/90 leading-relaxed">
-                    <span className="text-slate-400">Normalized: </span>
+                  <p className="text-xs text-[#343D25] leading-relaxed">
+                    <span className="text-[#5A604D]">Normalized: </span>
                     {src.normalizedText}
                   </p>
                 </div>
 
                 <div className="lg:col-span-2 lg:text-right">
-                  <div className="text-xs font-mono tabular-nums font-semibold text-[#9275FF]">
+                  <div className="text-xs font-mono tabular-nums font-semibold text-[#343D25]">
                     {src.similarityToCanonical}% match
                   </div>
-                  <div className="w-full lg:w-24 lg:ml-auto h-1.5 bg-white/8 rounded-full mt-1.5 overflow-hidden">
+                  <div className="w-full lg:w-24 lg:ml-auto h-1.5 bg-[#DCE2C4] rounded-full mt-1.5 overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-[#9275FF] to-[#42D9E8] rounded-full"
+                      className="h-full bg-gradient-to-r from-[#343D25] to-[#9CA764] rounded-full"
                       style={{ width: `${src.similarityToCanonical}%` }}
                     />
                   </div>

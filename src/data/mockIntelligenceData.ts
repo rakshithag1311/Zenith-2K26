@@ -51,10 +51,10 @@ export const WEEKLY_TREND_SERIES = [
 ];
 
 export const CHANNEL_DISTRIBUTION = [
-  { channel: 'Online Reviews', count: 16420, share: 38.3, actionablePct: 68, color: '#9275FF' },
-  { channel: 'App Ratings', count: 12890, share: 30.1, actionablePct: 74, color: '#42D9E8' },
-  { channel: 'Staff WhatsApp Notes', count: 7640, share: 17.8, actionablePct: 89, color: '#34D399' },
-  { channel: 'Call Centre', count: 5910, share: 13.8, actionablePct: 84, color: '#F5A623' },
+  { channel: 'Online Reviews', count: 16420, share: 38.3, actionablePct: 68, color: '#343D25' },
+  { channel: 'App Ratings', count: 12890, share: 30.1, actionablePct: 74, color: '#9CA764' },
+  { channel: 'Staff WhatsApp Notes', count: 7640, share: 17.8, actionablePct: 89, color: '#5D7041' },
+  { channel: 'Call Centre', count: 5910, share: 13.8, actionablePct: 84, color: '#B8863B' },
 ];
 
 export const DEPARTMENT_DISTRIBUTION: {
@@ -72,10 +72,10 @@ export const DEPARTMENT_DISTRIBUTION: {
 ];
 
 export const SEVERITY_BREAKDOWN = [
-  { severity: 'Critical', count: 84, share: 4.0, wowDelta: 14.2, color: '#FF6B7A' },
-  { severity: 'High', count: 272, share: 12.8, wowDelta: 8.6, color: '#F5A623' },
-  { severity: 'Medium', count: 946, share: 44.7, wowDelta: -2.4, color: '#9275FF' },
-  { severity: 'Low', count: 816, share: 38.5, wowDelta: -5.1, color: '#42D9E8' },
+  { severity: 'Critical', count: 84, share: 4.0, wowDelta: 14.2, color: '#B83B33' },
+  { severity: 'High', count: 272, share: 12.8, wowDelta: 8.6, color: '#B86A1B' },
+  { severity: 'Medium', count: 946, share: 44.7, wowDelta: -2.4, color: '#9CA764' },
+  { severity: 'Low', count: 816, share: 38.5, wowDelta: -5.1, color: '#6A7B53' },
 ];
 
 // Dynamic heatmap matrix: Operational Themes × Regions (sentiment + anomaly pressure + predictive delta)

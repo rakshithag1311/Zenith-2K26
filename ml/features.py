@@ -25,7 +25,12 @@ NUMERIC_FEATURE_COLS: List[str] = [
     "is_routable_store",
 ]
 
-SECONDARY_NUMERIC_COLS: List[str] = NUMERIC_FEATURE_COLS + [
+SECONDARY_NUMERIC_COLS: List[str] = [
+    "has_store_id",
+    "rating_num",
+    "has_rating",
+    "mentions_locality",
+    "is_routable_store",
     "pred_is_actionable_cat",
     "pred_is_digital_delivery",
     "can_route",
@@ -160,7 +165,11 @@ def apply_actionable_guardrail(
 
 
 def build_feature_preprocessor() -> ColumnTransformer:
-    """Create the Scikit-learn ColumnTransformer for text + metadata features."""
+    """Create the Scikit-learn ColumnTransformer for text-based issue_type classification.
+
+    Uses word + character n-grams only so short or single-channel UI inputs are
+    classified by issue semantics rather than text length or channel priors.
+    """
     return ColumnTransformer(
         transformers=[
             (
@@ -183,16 +192,6 @@ def build_feature_preprocessor() -> ColumnTransformer:
                     sublinear_tf=True,
                 ),
                 "clean_text",
-            ),
-            (
-                "channel_ohe",
-                OneHotEncoder(handle_unknown="ignore"),
-                ["channel"],
-            ),
-            (
-                "numeric",
-                StandardScaler(),
-                NUMERIC_FEATURE_COLS,
             ),
         ],
         sparse_threshold=0.8,
@@ -227,7 +226,7 @@ def build_secondary_preprocessor() -> ColumnTransformer:
             (
                 "cat_ohe",
                 OneHotEncoder(handle_unknown="ignore"),
-                ["channel", "pred_issue_type", "pred_policy_floor"],
+                ["pred_issue_type", "pred_policy_floor"],
             ),
             (
                 "numeric",

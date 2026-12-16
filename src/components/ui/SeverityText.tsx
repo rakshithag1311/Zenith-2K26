@@ -3,10 +3,10 @@ import { ActionStatus, PolicyFlag, Severity } from '../../types/intelligence';
 
 export function SeverityText({ severity, showIcon = true }: { severity: Severity; showIcon?: boolean }) {
   const config: Record<Severity, { color: string; Icon: typeof AlertOctagon }> = {
-    Critical: { color: 'text-[#FF6B7A]', Icon: AlertOctagon },
-    High: { color: 'text-[#F5A623]', Icon: AlertTriangle },
-    Medium: { color: 'text-[#9275FF]', Icon: Info },
-    Low: { color: 'text-[#42D9E8]', Icon: CheckCircle2 },
+    Critical: { color: 'text-[#B83B33]', Icon: AlertOctagon },
+    High: { color: 'text-[#B86A1B]', Icon: AlertTriangle },
+    Medium: { color: 'text-[#6C7838]', Icon: Info },
+    Low: { color: 'text-[#495E45]', Icon: CheckCircle2 },
   };
   const { color, Icon } = config[severity];
 
@@ -20,12 +20,12 @@ export function SeverityText({ severity, showIcon = true }: { severity: Severity
 
 export function ActionStatusText({ status }: { status: ActionStatus }) {
   const styles: Record<ActionStatus, { color: string; Icon: typeof Clock }> = {
-    New: { color: 'text-[#42D9E8]', Icon: Info },
-    'Under Review': { color: 'text-[#F5A623]', Icon: Clock },
-    Assigned: { color: 'text-[#9275FF]', Icon: Clock },
-    'In Progress': { color: 'text-[#B59EFF]', Icon: Clock },
-    Resolved: { color: 'text-[#34D399]', Icon: CheckCircle2 },
-    Rejected: { color: 'text-slate-400', Icon: MinusCircle },
+    New: { color: 'text-[#343D25]', Icon: Info },
+    'Under Review': { color: 'text-[#B86A1B]', Icon: Clock },
+    Assigned: { color: 'text-[#6C7838]', Icon: Clock },
+    'In Progress': { color: 'text-[#5D7041]', Icon: Clock },
+    Resolved: { color: 'text-[#2E6F40]', Icon: CheckCircle2 },
+    Rejected: { color: 'text-[#5A604D]', Icon: MinusCircle },
   };
   const { color, Icon } = styles[status];
 
@@ -40,7 +40,7 @@ export function ActionStatusText({ status }: { status: ActionStatus }) {
 export function PolicyFlagNote({ flag }: { flag: PolicyFlag }) {
   if (!flag) return null;
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-[#FF6B7A] whitespace-nowrap">
+    <span className="inline-flex items-center gap-1 text-xs font-medium text-[#B83B33] whitespace-nowrap">
       <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       <span>Mandatory Policy · {flag}</span>
     </span>
