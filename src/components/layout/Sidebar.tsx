@@ -37,15 +37,15 @@ interface SidebarProps {
   onLogout: () => void;
 }
 
-const NAV_ITEMS: { id: NavPageId; label: string; Icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-  { id: 'feedback', label: 'Customer Feedback', Icon: MessageSquareText },
-  { id: 'issues', label: 'Problem Categories', Icon: Compass },
-  { id: 'emerging', label: 'Rising Problems', Icon: Radar },
-  { id: 'regional', label: 'Store Reports', Icon: FileBarChart2 },
-  { id: 'actions', label: 'Take Action', Icon: GitPullRequest },
-  { id: 'performance', label: 'AI Performance', Icon: BarChart3 },
-  { id: 'settings', label: 'Settings', Icon: Settings },
+const NAV_ITEMS: { id: NavPageId; label: string; description: string; Icon: typeof LayoutDashboard }[] = [
+  { id: 'overview', label: 'Overview', description: 'Store summary, quick AI analysis, and workflow', Icon: LayoutDashboard },
+  { id: 'feedback', label: 'Customer Feedback', description: 'Submit and browse reviews, app ratings, and staff notes', Icon: MessageSquareText },
+  { id: 'issues', label: 'Problem Categories', description: 'Explore store issues grouped by category and team', Icon: Compass },
+  { id: 'emerging', label: 'Rising Problems', description: 'Spot sudden store problem spikes early', Icon: Radar },
+  { id: 'regional', label: 'Store Reports', description: 'View weekly summaries across store regions', Icon: FileBarChart2 },
+  { id: 'actions', label: 'Take Action', description: 'Assign owners and track resolution tasks', Icon: GitPullRequest },
+  { id: 'performance', label: 'AI Performance', description: 'Check AI accuracy and evaluation metrics', Icon: BarChart3 },
+  { id: 'settings', label: 'Settings', description: 'Manage stores, routing rules, and languages', Icon: Settings },
 ];
 
 export function Sidebar({
@@ -125,7 +125,7 @@ export function Sidebar({
 
       {/* Navigation Links */}
       <nav className="flex-1 overflow-y-auto py-4 px-2.5 space-y-1" aria-label="Main navigation">
-        {NAV_ITEMS.map(({ id, label, Icon }) => {
+        {NAV_ITEMS.map(({ id, label, description, Icon }) => {
           const isActive = activePage === id;
           const countHint =
             id === 'emerging'
@@ -142,7 +142,7 @@ export function Sidebar({
                 onSelectPage(id);
                 if (isMobile) onCloseMobile();
               }}
-              title={collapsed && !isMobile ? label : undefined}
+              title={collapsed && !isMobile ? `${label} — ${description}` : description}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-all focus-visible:outline-2 focus-visible:outline-[#F1E8C7] ${
                 isActive
                   ? 'bg-[#9CA764] text-[#20251C] font-semibold shadow-sm'

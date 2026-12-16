@@ -165,6 +165,15 @@
   }
 }
 
+@keyframes floatGentle {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
 @keyframes glowPulse {
   0%, 100% {
     opacity: 0.6;
