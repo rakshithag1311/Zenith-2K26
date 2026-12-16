@@ -41,7 +41,7 @@ export function RegionalHeatmapMap({
   if (loading || storeMapNodes.length === 0) {
     return (
       <section className="surface-panel rounded-xl p-6 text-xs text-[#5A604D]">
-        {loading ? 'Loading authorized store map & regional heatmap...' : 'Shared store heatmap unavailable.'}
+        {loading ? 'Loading regional store map...' : 'Regional store view unavailable.'}
       </section>
     );
   }
@@ -73,10 +73,10 @@ export function RegionalHeatmapMap({
       <div className="px-6 py-4 border-b border-[#DCE2C4] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-[#303329] tracking-tight">
-            Market Sentiment &amp; Predictive Regional Risk Heatmap
+            Which Regions Have the Most Problems?
           </h2>
           <p className="text-xs text-[#5A604D] mt-0.5">
-            Dynamic cross-regional sentiment drift and 14-day predictive risk modeling across 248 retail stores.
+            Compare customer mood and expected changes across 248 retail stores.
           </p>
         </div>
 
@@ -91,7 +91,7 @@ export function RegionalHeatmapMap({
                   : 'text-[#5A604D] hover:text-[#303329]'
               }`}
             >
-              Sentiment &amp; Risk Matrix
+              Problems by Region
             </button>
             <button
               type="button"
@@ -102,7 +102,7 @@ export function RegionalHeatmapMap({
                   : 'text-[#5A604D] hover:text-[#303329]'
               }`}
             >
-              Interactive Store Map
+              Store Map
             </button>
           </div>
         </div>
@@ -115,9 +115,9 @@ export function RegionalHeatmapMap({
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'riskScore', label: 'Anomaly Risk Pressure' },
-                  { id: 'sentiment', label: 'Market Sentiment Index' },
-                  { id: 'predDelta', label: 'Predicted 14d Velocity' },
+                  { id: 'riskScore', label: 'Problem Level' },
+                  { id: 'sentiment', label: 'Customer Mood' },
+                  { id: 'predDelta', label: 'Expected Change in 2 Weeks' },
                 ] as { id: MatrixMetricMode; label: string }[]
               ).map((m) => (
                 <button
@@ -136,7 +136,7 @@ export function RegionalHeatmapMap({
             </div>
 
             <div className="text-xs text-[#5A604D]">
-              Click any regional column to filter dashboard scope
+              Click a region to see only its data
             </div>
           </div>
 
@@ -146,7 +146,7 @@ export function RegionalHeatmapMap({
               <thead>
                 <tr>
                   <th className="text-left text-xs font-medium text-[#5A604D] pb-2 pl-2 w-56">
-                    Operational Theme
+                    Problem Area
                   </th>
                   {REGIONS_ORDER.map((reg) => {
                     const active = selectedRegion === reg.id;
@@ -214,7 +214,7 @@ export function RegionalHeatmapMap({
                               {primaryDisplay}
                             </div>
                             <div className="font-mono tabular-nums text-[10px] opacity-85 mt-1">
-                              {cell.volume} rpts · {cell.predDelta}
+                              {cell.volume} reports · {cell.predDelta}
                             </div>
                           </button>
                         </td>
@@ -235,20 +235,20 @@ export function RegionalHeatmapMap({
                 </span>
                 <span className="opacity-50">/</span>
                 <span className="font-mono tabular-nums">
-                  Risk Index <strong className="text-[#B83B33]">{hoveredCell.riskScore}</strong>
+                  Problem Level <strong className="text-[#B83B33]">{hoveredCell.riskScore}</strong>
                 </span>
                 <span className="opacity-50">·</span>
                 <span className="font-mono tabular-nums">
-                  Sentiment <strong className="text-[#2E6F40]">{hoveredCell.sentiment}/100</strong>
+                  Customer Mood <strong className="text-[#2E6F40]">{hoveredCell.sentiment}/100</strong>
                 </span>
                 <span className="opacity-50">·</span>
                 <span className="font-mono tabular-nums">
-                  14d Forecast <strong className="text-[#343D25]">{hoveredCell.predDelta}</strong>
+                  2-Week Outlook <strong className="text-[#343D25]">{hoveredCell.predDelta}</strong>
                 </span>
               </div>
             ) : (
               <span className="text-[#5A604D]">
-                Hover or select any heatmap cell to inspect predictive trend delta and regional sentiment pressure.
+                Hover over any box to see details for that region.
               </span>
             )}
             <button
@@ -256,7 +256,7 @@ export function RegionalHeatmapMap({
               onClick={onNavigateToEmerging}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#343D25] hover:text-[#20251C] transition-colors whitespace-nowrap"
             >
-              <span>Inspect store-level surges</span>
+              <span>See rising problems</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -348,7 +348,7 @@ export function RegionalHeatmapMap({
                 <span className="w-2 h-2 rounded-full bg-[#9CA764]" /> Medium
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-[#F1E8C7]" /> Nominal
+                <span className="w-2 h-2 rounded-full bg-[#F1E8C7]" /> Low
               </span>
             </div>
           </div>
@@ -371,19 +371,19 @@ export function RegionalHeatmapMap({
 
               <div className="grid grid-cols-3 gap-3 mt-5 pt-4 border-t border-[#DCE2C4]">
                 <div>
-                  <div className="text-[11px] text-[#5A604D]">Feedback (7d)</div>
+                  <div className="text-[11px] text-[#5A604D]">Messages (7d)</div>
                   <div className="text-base font-semibold font-mono tabular-nums text-[#303329] mt-0.5">
                     {selectedStore.feedbackCount}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[#5A604D]">Sentiment</div>
+                  <div className="text-[11px] text-[#5A604D]">Customer Mood</div>
                   <div className="text-base font-semibold font-mono tabular-nums text-[#343D25] mt-0.5">
                     {selectedStore.sentimentScore}/100
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[#5A604D]">14d Forecast</div>
+                  <div className="text-[11px] text-[#5A604D]">2-Week Outlook</div>
                   <div
                     className={`text-base font-semibold font-mono tabular-nums mt-0.5 ${
                       selectedStore.predictedRiskDelta > 20 ? 'text-[#B83B33]' : 'text-[#2E6F40]'
@@ -396,7 +396,7 @@ export function RegionalHeatmapMap({
               </div>
 
               <div className="mt-5 pt-4 border-t border-[#DCE2C4] space-y-2">
-                <div className="text-[11px] text-[#5A604D]">Primary Operational Signal</div>
+                <div className="text-[11px] text-[#5A604D]">Main Store Problem</div>
                 <div className="text-sm font-medium text-[#303329] flex items-start gap-2">
                   <Flame className="w-4 h-4 text-[#B83B33] shrink-0 mt-0.5" />
                   <span>{selectedStore.topIssue}</span>
@@ -405,8 +405,8 @@ export function RegionalHeatmapMap({
                   <TrendingUp className="w-3.5 h-3.5 text-[#343D25]" />
                   <span>
                     {selectedStore.emergingCount > 0
-                      ? `${selectedStore.emergingCount} active emerging store-level anomaly`
-                      : 'No anomalous store-level spike detected'}
+                      ? `${selectedStore.emergingCount} problem growing fast at this store`
+                      : 'No fast-growing problem at this store'}
                   </span>
                 </div>
               </div>
@@ -418,14 +418,14 @@ export function RegionalHeatmapMap({
                 onClick={() => onSelectRegion(selectedStore.region)}
                 className="text-xs font-medium text-[#5A604D] hover:text-[#303329] transition-colors"
               >
-                Filter to {selectedStore.region} region
+                Show only {selectedStore.region} region
               </button>
               <button
                 type="button"
                 onClick={onNavigateToEmerging}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors whitespace-nowrap"
               >
-                <span>Open Early Warning</span>
+                <span>View Rising Problems</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             </div>

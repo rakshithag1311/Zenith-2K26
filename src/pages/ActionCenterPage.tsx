@@ -297,7 +297,7 @@ export function ActionCenterPage({
                           className="w-full px-2.5 py-1.5 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] hover:border-[#9CA764] rounded-md focus:outline-none focus:border-[#343D25]"
                         >
                           <option value="Unassigned" className="bg-[#FAF7EC] text-[#5A604D]">
-                            Unassigned
+                            Not assigned yet
                           </option>
                           {deptOwners.map((owner) => (
                             <option key={owner} value={owner} className="bg-[#FAF7EC] text-[#303329]">
@@ -400,17 +400,19 @@ export function ActionCenterPage({
                 </div>
               </div>
               <div>
-                <div className="text-[#5A604D] text-[11px]">Escalation Tier</div>
+                <div className="text-[#5A604D] text-[11px]">Priority</div>
                 <div className="text-[#303329] font-semibold mt-1">{selectedItem.escalationStatus}</div>
               </div>
               <div>
                 <div className="text-[#5A604D] text-[11px]">Assigned Owner</div>
-                <div className="text-[#303329] font-medium mt-1">{selectedItem.assignedOwner}</div>
+                <div className="text-[#303329] font-medium mt-1">
+                  {selectedItem.assignedOwner === 'Unassigned' ? 'Not assigned yet' : selectedItem.assignedOwner}
+                </div>
               </div>
               <div>
-                <div className="text-[#5A604D] text-[11px]">Verification</div>
+                <div className="text-[#5A604D] text-[11px]">Confirmed Status</div>
                 <div className="text-[#303329] mt-1">
-                  {selectedItem.verified ? 'Verified Corroborated' : 'Unverified (Quarantined)'}
+                  {selectedItem.verified ? 'Confirmed' : 'Held for review'}
                 </div>
               </div>
               <div>
@@ -425,14 +427,14 @@ export function ActionCenterPage({
               <div className="p-3.5 rounded-lg bg-[#B83B33]/10 border border-[#B83B33]/25 text-xs text-[#303329]">
                 <PolicyFlagNote flag={selectedItem.policyFlag} />
                 <p className="mt-1 text-[#5A604D]">
-                  Policy enforced automatically: mandatory high-severity routing active regardless of report volume.
+                  Safety rule active: this issue is marked urgent right away.
                 </p>
               </div>
             )}
 
             {/* Recommended Next Action */}
             <div className="p-4 rounded-lg bg-[#DCE2C4]/45 border border-[#9CA764]/45">
-              <div className="text-xs font-semibold text-[#343D25]">Recommended Operational Action</div>
+              <div className="text-xs font-semibold text-[#343D25]">Suggested Next Step</div>
               <p className="text-xs text-[#303329] mt-1.5 leading-relaxed">
                 {selectedItem.recommendedAction}
               </p>
@@ -441,7 +443,7 @@ export function ActionCenterPage({
             {/* Linked Evidence Trail */}
             <div>
               <h3 className="text-xs font-semibold text-[#303329] mb-2.5">
-                Evidence Snippets ({selectedItem.evidenceSummary.length})
+                Sample Messages ({selectedItem.evidenceSummary.length})
               </h3>
               <ul className="space-y-2.5">
                 {selectedItem.evidenceSummary.map((line, i) => (
@@ -457,7 +459,7 @@ export function ActionCenterPage({
 
             {/* Interactive Drawer Workflow Controls */}
             <div className="pt-4 border-t border-[#DCE2C4] space-y-3">
-              <div className="text-xs font-semibold text-[#303329]">Workflow Actions</div>
+              <div className="text-xs font-semibold text-[#303329]">Quick Actions</div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
@@ -477,7 +479,7 @@ export function ActionCenterPage({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#FAF7EC] bg-[#343D25] hover:bg-[#20251C] rounded-lg transition-colors"
                 >
                   <UserCheck className="w-3.5 h-3.5" />
-                  <span>Auto-Assign Dept Lead</span>
+                  <span>Assign Team Lead</span>
                 </button>
 
                 {selectedItem.verified &&
@@ -489,7 +491,7 @@ export function ActionCenterPage({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#FAF7EC] bg-[#B83B33] hover:bg-[#A0312A] rounded-lg transition-colors"
                     >
                       <AlertOctagon className="w-3.5 h-3.5" />
-                      <span>Escalate Issue</span>
+                      <span>Mark Urgent</span>
                     </button>
                   )}
 

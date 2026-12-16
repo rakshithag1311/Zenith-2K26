@@ -100,11 +100,11 @@ export function RegionalReportsPage({ globalRegion, onNotify }: RegionalReportsP
       {/* Clear Separation Banner: Shared Chain Reports */}
       <div className="px-4 py-3 rounded-xl bg-[#FAF7EC] border border-[#DCE2C4] flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A604D] shadow-sm no-print">
         <span>
-          <strong className="text-[#303329]">Shared Store Reports (Authorized Access):</strong>{' '}
-          Chain-wide regional briefs across the 60 Saffron Retail stores—kept separate from your private feedback records.
+          <strong className="text-[#303329]">Shared Store Reports:</strong>{' '}
+          Weekly summaries across all 60 stores, kept separate from your own messages.
         </span>
         <span className="font-mono text-[11px] font-semibold text-[#343D25] bg-[#DCE2C4]/60 px-2 py-0.5 rounded-md">
-          JWT Verified
+          Verified Access
         </span>
       </div>
 
@@ -267,7 +267,7 @@ export function RegionalReportsPage({ globalRegion, onNotify }: RegionalReportsP
                 >
                   {report.predictedRiskNext7d}
                 </div>
-                <div className="text-[11px] text-[#5A604D]">Based on urgent share</div>
+                <div className="text-[11px] text-[#5A604D]">Based on urgent reports</div>
               </div>
             </div>
           </div>

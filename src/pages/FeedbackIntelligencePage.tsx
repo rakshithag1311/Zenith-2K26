@@ -121,7 +121,7 @@ export function FeedbackIntelligencePage({
                 : 'text-[#5A604D] hover:text-[#303329]'
             }`}
           >
-            Grouped Duplicate Reports ({deduplicatedClusters.length} Groups)
+            Similar Reports Grouped Together ({deduplicatedClusters.length})
           </button>
         </div>
 
@@ -147,7 +147,7 @@ export function FeedbackIntelligencePage({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search original text, normalized text, store ID (e.g. HYD-024), or issue..."
+                  placeholder="Search messages, store ID (e.g. HYD-024), or problem..."
                   className="w-full pl-9 pr-3 py-2 text-xs text-[#303329] placeholder:text-[#5A604D]/65 bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
                 />
               </div>
@@ -261,9 +261,9 @@ export function FeedbackIntelligencePage({
           {/* Feedback Stream Cards */}
           {filtered.length === 0 ? (
             <div className="surface-panel rounded-xl py-16 px-6 text-center">
-              <p className="text-sm font-medium text-[#303329]">No feedback records match the current filters.</p>
+              <p className="text-sm font-medium text-[#303329]">No messages match your selected filters.</p>
               <p className="text-xs text-[#5A604D] mt-1">
-                Try clearing the language, date, or region filter to inspect incoming customer and staff signals.
+                Clear your filters to see all customer and staff messages.
               </p>
               <button
                 type="button"
@@ -350,19 +350,19 @@ export function FeedbackIntelligencePage({
                           <Unlink className="w-3.5 h-3.5" />
                         )}
                         <span>
-                          {entry.actionable ? 'Needs Action' : 'Info Only / Hold'}
+                          {entry.actionable ? 'Needs Action' : 'No action needed yet'}
                         </span>
                       </span>
 
                       {!entry.verified && (
                         <span className="inline-flex items-center gap-1 text-[#B86A1B]">
                           <ShieldAlert className="w-3.5 h-3.5" />
-                          <span>Unverified</span>
+                          <span>Not confirmed yet</span>
                         </span>
                       )}
 
                       <span className="font-mono tabular-nums text-[#303329] font-medium">
-                        {entry.confidence}% confidence
+                        {entry.confidence}% AI certainty
                       </span>
                     </div>
                   </div>
@@ -398,21 +398,21 @@ export function FeedbackIntelligencePage({
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-[#5A604D]">Model Confidence</div>
+                <div className="text-[11px] text-[#5A604D]">AI Certainty</div>
                 <div className="text-xs font-mono tabular-nums font-semibold text-[#343D25] mt-1">
-                  {selectedEntry.confidence}% (Sample)
+                  {selectedEntry.confidence}%
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-[#5A604D]">Verification</div>
+                <div className="text-[11px] text-[#5A604D]">Confirmed Status</div>
                 <div className="text-xs font-medium text-[#303329] mt-1">
-                  {selectedEntry.verified ? 'Corroborated' : 'Unverified — Held'}
+                  {selectedEntry.verified ? 'Confirmed by more reports' : 'Held for review'}
                 </div>
               </div>
             </div>
 
             <div>
-              <div className="text-xs font-medium text-[#5A604D] mb-1.5">Original Source Text</div>
+              <div className="text-xs font-medium text-[#5A604D] mb-1.5">Original Message</div>
               <div className="p-4 rounded-lg bg-[#F1E8C7]/60 border border-[#DCE2C4] text-sm text-[#303329] leading-relaxed">
                 "{selectedEntry.originalText}"
               </div>
@@ -421,7 +421,7 @@ export function FeedbackIntelligencePage({
             <div>
               <div className="text-xs font-medium text-[#343D25] mb-1.5 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Normalized English Representation</span>
+                <span>Text Read by AI</span>
               </div>
               <div className="p-4 rounded-lg bg-[#DCE2C4]/45 border border-[#9CA764]/45 text-sm text-[#303329] leading-relaxed">
                 {selectedEntry.normalizedText}
@@ -431,7 +431,7 @@ export function FeedbackIntelligencePage({
             {selectedEntry.mergedIncidentId && (
               <div className="pt-3 border-t border-[#DCE2C4] flex items-center justify-between">
                 <div className="text-xs text-[#5A604D]">
-                  Linked to de-duplicated cluster{' '}
+                  Part of grouped issue{' '}
                   <span className="font-mono font-semibold text-[#343D25]">
                     {selectedEntry.mergedIncidentId}
                   </span>
@@ -444,7 +444,7 @@ export function FeedbackIntelligencePage({
                   }}
                   className="text-xs font-semibold text-[#343D25] hover:text-[#20251C] transition-colors"
                 >
-                  View Cluster Fusion →
+                  View Grouped Reports →
                 </button>
               </div>
             )}

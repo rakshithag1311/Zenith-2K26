@@ -84,7 +84,7 @@ export function PerformanceAccuracyPage() {
           <FlaskConical className="w-5 h-5 text-[#343D25] shrink-0 mt-0.5" />
           <div>
             <h2 className="text-sm font-semibold text-[#303329]">
-              Offline Test Scores vs. Your Live Account Predictions
+              AI Test Scores vs. Your Live Messages
             </h2>
             <p className="text-xs text-[#5A604D] mt-1 leading-relaxed">
               The scores below come from{' '}
@@ -244,12 +244,12 @@ export function PerformanceAccuracyPage() {
           <div>
             <div className="flex items-center gap-1.5">
               <h3 className="text-base font-semibold text-[#303329] tracking-tight">
-                Severity Accuracy Matrix (5-Fold Test)
+                How Often AI Picked the Right Severity
               </h3>
-              <InfoTooltip content="Diagonal boxes show exact matches between the human label and the AI prediction across the 3,000 labelled reviews." />
+              <InfoTooltip content="Boxes on the diagonal show exact matches between human labels and AI across 3,000 test messages." />
             </div>
             <p className="text-xs text-[#5A604D] mt-0.5">
-              3,000 labelled reviews · Rows = True Label, Columns = AI Prediction.
+              3,000 test messages · Rows = Actual, Columns = AI Choice.
             </p>
 
             <div className="mt-5 overflow-x-auto">
@@ -257,7 +257,7 @@ export function PerformanceAccuracyPage() {
                 <thead>
                   <tr>
                     <th className="text-[11px] text-[#5A604D] font-normal text-left pb-1">
-                      True ↓ / AI →
+                      Actual ↓ / AI →
                     </th>
                     {cmData.labels.map((col) => (
                       <th key={col} className="text-[11px] font-semibold text-[#303329] text-center pb-1">
@@ -340,10 +340,10 @@ export function PerformanceAccuracyPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="text-base font-semibold text-[#303329] tracking-tight">
-                Precision &amp; Recall by Team (5-Fold Test)
+                Accuracy by Store Team
               </h3>
               <p className="text-xs text-[#5A604D] mt-0.5">
-                How reliably the AI routes each department's problems on unseen test messages.
+                How well the AI routes each team&apos;s problems on test messages.
               </p>
             </div>
             <div className="flex items-center gap-4 text-[11px] text-[#5A604D] font-medium">
@@ -402,7 +402,7 @@ export function PerformanceAccuracyPage() {
         <div className="px-6 py-4 border-b border-[#DCE2C4] flex flex-wrap items-center justify-between gap-2 bg-[#F1E8C7]/45">
           <div>
             <h3 className="text-base font-semibold text-[#303329] tracking-tight">
-              Official Early-Warning Test Result (Worked Incident EX-1)
+              Early Warning Check (Test Case EX-1)
             </h3>
             <p className="text-xs text-[#5A604D] mt-0.5">
               Measured by evaluate.py against the real planted training incident (data/emerging_incidents_train.csv).

@@ -153,7 +153,7 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search issue category or store..."
+              placeholder="Search problem type or store..."
               className="w-full pl-8 pr-3 py-2 text-xs text-[#303329] placeholder:text-[#5A604D]/65 bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
             />
           </div>
@@ -164,7 +164,7 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span>
               Showing <strong className="font-mono tabular-nums text-[#303329]">{filteredIssues.length}</strong> of{' '}
-              <span className="font-mono tabular-nums">{issueCategories.length}</span> problem categories
+              <span className="font-mono tabular-nums">{issueCategories.length}</span> problem types
             </span>
             <span aria-hidden="true">·</span>
             <span>
@@ -195,13 +195,13 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
           <div className="surface-panel rounded-xl py-16 text-center px-6 space-y-3">
             <p className="text-sm font-medium text-[#303329]">
               {issueCategories.length === 0
-                ? 'No problem categories in your workspace yet.'
-                : `No problem categories match "${search}".`}
+                ? 'No problems found yet. Submit feedback and AI will find them.'
+                : 'No problem types match your search.'}
             </p>
             <p className="text-xs text-[#5A604D]">
               {issueCategories.length === 0
-                ? 'Submit your first feedback on Overview to see your own store problem categories here.'
-                : 'Try clearing your search or department filter.'}
+                ? 'Add a customer review or staff note to see problems grouped here.'
+                : 'Clear your search or choose another team filter.'}
             </p>
             {issueCategories.length === 0 && onNavigateOverview ? (
               <button
@@ -319,7 +319,7 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
         title={selectedIssue ? `${selectedIssue.id} · ${selectedIssue.name}` : ''}
         subtitle={
           selectedIssue
-            ? `Owning Function: ${selectedIssue.department} · ${selectedIssue.affectedStores} affected stores`
+            ? `Team: ${selectedIssue.department} · ${selectedIssue.affectedStores} affected stores`
             : ''
         }
       >
@@ -338,7 +338,7 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-[#5A604D]">Weekly Velocity</div>
+                <div className="text-[11px] text-[#5A604D]">Weekly Change</div>
                 <div
                   className={`text-lg font-bold font-mono tabular-nums mt-0.5 ${
                     selectedIssue.weeklyTrendPct > 0 ? 'text-[#B83B33]' : 'text-[#2E6F40]'
@@ -355,7 +355,7 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-[#5A604D]">Actionability</div>
+                <div className="text-[11px] text-[#5A604D]">Needs Action</div>
                 <div className="text-lg font-bold font-mono tabular-nums text-[#343D25] mt-0.5">
                   {selectedIssue.actionabilityPct}%
                 </div>
@@ -366,15 +366,15 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
               <div className="p-4 rounded-lg bg-[#B83B33]/10 border border-[#B83B33]/25 text-xs text-[#7F231D] flex items-start gap-2.5">
                 <ShieldAlert className="w-4 h-4 text-[#B83B33] shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-[#303329]">Mandatory High-Severity Policy Active:</strong> Safety,
-                  allergens, hygiene, and staff misconduct categories bypass minimum volume thresholds for escalation.
+                  <strong className="text-[#303329]">Safety Issues Are Always Urgent:</strong> Safety,
+                  allergy, hygiene, and staff issues are always marked urgent right away.
                 </div>
               </div>
             )}
 
             <div>
               <h3 className="text-xs font-semibold text-[#303329] mb-2">
-                Primary Affected Store IDs ({selectedIssue.affectedStores} total)
+                Affected Stores ({selectedIssue.affectedStores} total)
               </h3>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-[#343D25] font-semibold">
                 {selectedIssue.sampleStoreIds.map((store, idx) => (
@@ -389,7 +389,7 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
             </div>
 
             <div>
-              <h3 className="text-xs font-semibold text-[#303329] mb-3">Supporting Feedback Evidence</h3>
+              <h3 className="text-xs font-semibold text-[#303329] mb-3">Sample Messages</h3>
               <div className="space-y-3">
                 {selectedIssue.evidenceQuotes.map((ev, idx) => (
                   <div
@@ -405,7 +405,7 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
                     <p className="text-xs text-[#303329] leading-relaxed">"{ev.quote}"</p>
                     {ev.normalized && (
                       <p className="text-xs text-[#5A604D]">
-                        <span className="text-[#343D25] font-semibold">Normalized:</span> {ev.normalized}
+                        <span className="text-[#343D25] font-semibold">Text Read by AI:</span> {ev.normalized}
                       </p>
                     )}
                   </div>
@@ -430,7 +430,7 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors"
               >
                 <GitPullRequest className="w-3.5 h-3.5" />
-                <span>Route to {selectedIssue.department} Action Center</span>
+                <span>Send to {selectedIssue.department} Team</span>
               </button>
             </div>
           </div>

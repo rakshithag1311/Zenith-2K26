@@ -106,15 +106,15 @@ export function EmergingAlertsPage({
           <div className="xl:col-span-5 space-y-3">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#B83B33]">
               <Radar className="w-4 h-4" />
-              <span>Rising Problems Detector</span>
+              <span>Problems Getting Worse</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold text-[#303329] tracking-tight leading-snug">
-              Catching Store Problems Early Before They Spread
+              Find Store Problems Early Before They Spread
             </h2>
             <p className="text-xs sm:text-sm text-[#5A604D] leading-relaxed">
-              Instead of waiting for huge total counts, this page ranks problems by{' '}
-              <strong className="text-[#303329]">how fast complaints jumped this week</strong> at each store —
-              so a sudden jump (like <span className="font-mono font-semibold text-[#343D25]">1 → 5 reports</span>) is caught days earlier.
+              This page ranks problems by{' '}
+              <strong className="text-[#303329]">how fast complaints grew this week</strong> at each store.
+              Even a small jump like <span className="font-mono font-semibold text-[#343D25]">1 → 5 reports</span> is shown early.
             </p>
 
             <div className="grid grid-cols-3 gap-4 pt-3 border-t border-[#DCE2C4]">
@@ -126,8 +126,8 @@ export function EmergingAlertsPage({
               </div>
               <div>
                 <div className="text-[11px] text-[#5A604D] flex items-center gap-1">
-                  <span>Biggest Weekly Jump</span>
-                  <InfoTooltip content="Largest percentage increase from last week to this week at a single store." />
+                  <span>Biggest Increase This Week</span>
+                  <InfoTooltip content="Largest increase from last week to this week at one store." />
                 </div>
                 <div className="text-xl font-bold font-mono tabular-nums text-[#343D25] mt-0.5">
                   +{Math.max(0, ...alerts.map((a) => a.increasePct))}%
@@ -135,8 +135,8 @@ export function EmergingAlertsPage({
               </div>
               <div>
                 <div className="text-[11px] text-[#5A604D] flex items-center gap-1">
-                  <span>Caught Early</span>
-                  <InfoTooltip content="On the official EX-1 test incident, our detector caught the issue 1 week (7 days) earlier than a standard chain-wide alert." />
+                  <span>Found Early</span>
+                  <InfoTooltip content="In our test check, AI spotted the problem 1 week earlier than normal." />
                 </div>
                 <div className="text-xl font-bold font-mono tabular-nums text-[#6C7838] mt-0.5">
                   +1 wk
@@ -149,14 +149,14 @@ export function EmergingAlertsPage({
           <div className="xl:col-span-7 bg-[#FAF7EC] border border-[#DCE2C4] rounded-xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <div className="text-xs font-semibold text-[#303329]">
-                Small Report Count vs. Fast Weekly Jump (Terracotta = Needs Early Attention)
+                Problems That Are Growing Fast
               </div>
               <div className="flex items-center gap-3 text-[11px] text-[#5A604D]">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#B83B33]" /> Rising Store Problem
+                  <span className="w-2 h-2 rounded-full bg-[#B83B33]" /> Growing Fast
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#8D947E]" /> Normal High-Volume Issue
+                  <span className="w-2 h-2 rounded-full bg-[#8D947E]" /> Normal Issue
                 </span>
               </div>
             </div>
@@ -205,14 +205,14 @@ export function EmergingAlertsPage({
                         <div className="bg-[#FAF7EC] border border-[#DCE2C4] rounded-lg px-3 py-2 text-xs shadow-xl text-[#303329]">
                           <div className="font-semibold text-[#303329]">{pt.label}</div>
                           <div className="font-mono tabular-nums text-[#5A604D] mt-1">
-                            Volume: {pt.volume} reports · Velocity:{' '}
+                            Reports: {pt.volume} · Change:{' '}
                             <span className={pt.increasePct > 100 ? 'text-[#B83B33] font-semibold' : 'text-[#5A604D]'}>
                               {pt.increasePct > 0 ? '+' : ''}
                               {pt.increasePct}%
                             </span>
                           </div>
                           <div className="font-mono tabular-nums text-[#343D25] text-[11px] font-semibold">
-                            Anomaly Score: {pt.anomalyScore}/100
+                            Urgency Score: {pt.anomalyScore}/100
                           </div>
                         </div>
                       );
@@ -257,9 +257,8 @@ export function EmergingAlertsPage({
 
       {alerts.length === 0 ? (
         <div className="surface-panel rounded-xl py-16 px-6 text-center space-y-3">
-          <p className="text-sm font-medium text-[#303329]">No rising store problems detected in your workspace yet.</p>
-          <p className="text-xs text-[#5A604D] max-w-md mx-auto">
-            Rising Problems appear automatically when 2 or more feedback messages mention the same issue at the same store.
+          <p className="text-sm font-medium text-[#303329]">
+            No growing problems yet. They appear when 2 or more reports mention the same issue at the same store.
           </p>
           {onNavigateOverview && (
             <button
@@ -267,7 +266,7 @@ export function EmergingAlertsPage({
               onClick={onNavigateOverview}
               className="px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg"
             >
-              Submit Feedback to Test
+              Submit Feedback
             </button>
           )}
         </div>
@@ -277,9 +276,9 @@ export function EmergingAlertsPage({
           <div className="xl:col-span-5 surface-panel rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-[#DCE2C4] flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-semibold text-[#303329]">Stores Ranked by Weekly Jump</h3>
+                <h3 className="text-sm font-semibold text-[#303329]">Stores With Fast-Growing Problems</h3>
                 <p className="text-[11px] text-[#5A604D] mt-0.5">
-                  Click any store below to see why it needs attention
+                  Click any store below to see details
                 </p>
               </div>
               <span className="font-mono text-[11px] font-semibold text-[#343D25] tabular-nums">
@@ -329,7 +328,7 @@ export function EmergingAlertsPage({
                             escalated ? 'text-[#2E6F40]' : 'text-[#343D25]'
                           }`}
                         >
-                          {escalated ? 'Escalated' : alert.status}
+                          {escalated ? 'Sent to Team' : alert.status}
                         </span>
                       </div>
                     </div>
@@ -451,10 +450,10 @@ export function EmergingAlertsPage({
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2 text-xs font-semibold text-[#303329]">
                       <TrendingUp className="w-4 h-4 text-[#B83B33]" />
-                      <span>7-Day Store-Level Daily Spike vs. Expected Baseline ({selectedAlert.storeId})</span>
+                      <span>Daily Reports This Week vs. Usual Store Level ({selectedAlert.storeId})</span>
                     </div>
                     <span className="text-[11px] text-[#5A604D] font-mono">
-                      Baseline ~{selectedAlert.dailySeries[0]?.baseline}/day
+                      Usual ~{selectedAlert.dailySeries[0]?.baseline}/day
                     </span>
                   </div>
                   <div className="h-[190px] w-full bg-[#F1E8C7]/45 border border-[#DCE2C4] rounded-xl p-3">
@@ -499,7 +498,7 @@ export function EmergingAlertsPage({
                         <Area
                           type="monotone"
                           dataKey="baseline"
-                          name="Historical Store Baseline"
+                          name="Usual Store Level"
                           stroke="#343D25"
                           strokeWidth={1.6}
                           strokeDasharray="4 4"
@@ -533,7 +532,7 @@ export function EmergingAlertsPage({
                     {selectedAlert.mergedIncidentId && (
                       <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[#343D25] font-semibold">
                         <GitMerge className="w-3.5 h-3.5" />
-                        Fused Incident {selectedAlert.mergedIncidentId}
+                        Grouped Issue {selectedAlert.mergedIncidentId}
                       </span>
                     )}
                   </div>
@@ -547,7 +546,7 @@ export function EmergingAlertsPage({
                           <span className="font-mono tabular-nums">{ev.timestamp}</span>
                         </div>
                         <p className="text-xs text-[#303329] leading-relaxed">"{ev.original}"</p>
-                        <p className="text-xs text-[#343D25]">Normalized: {ev.normalized}</p>
+                        <p className="text-xs text-[#343D25]">Text Read by AI: {ev.normalized}</p>
                       </div>
                     ))}
                   </div>

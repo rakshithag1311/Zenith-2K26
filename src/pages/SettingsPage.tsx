@@ -26,12 +26,12 @@ type SettingsTab =
   | 'languages';
 
 const TABS: { id: SettingsTab; label: string; Icon: typeof Building2 }[] = [
-  { id: 'stores', label: 'Store Master Data', Icon: Building2 },
-  { id: 'taxonomy', label: 'Issue Taxonomy', Icon: Layers },
-  { id: 'departments', label: 'Department Ownership', Icon: Sliders },
-  { id: 'severity', label: 'Severity Rules', Icon: ShieldAlert },
-  { id: 'escalation', label: 'Escalation Policies', Icon: Lock },
-  { id: 'languages', label: 'Language Preferences', Icon: Globe2 },
+  { id: 'stores', label: 'Store List', Icon: Building2 },
+  { id: 'taxonomy', label: 'Problem Types', Icon: Layers },
+  { id: 'departments', label: 'Who Handles What', Icon: Sliders },
+  { id: 'severity', label: 'How Serious Is It?', Icon: ShieldAlert },
+  { id: 'escalation', label: 'Urgent Issue Rules', Icon: Lock },
+  { id: 'languages', label: 'Languages', Icon: Globe2 },
 ];
 
 export function SettingsPage({ onNotify }: SettingsPageProps) {
@@ -72,7 +72,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
   );
 
   const handleSave = () => {
-    onNotify('Configuration saved locally (ready to sync once backend API is connected).');
+    onNotify('Changes saved locally.');
   };
 
   return (
@@ -106,7 +106,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors whitespace-nowrap shadow-xs"
         >
           <Save className="w-3.5 h-3.5" />
-          <span>Save Configuration</span>
+          <span>Save Changes</span>
         </button>
       </div>
 
@@ -115,9 +115,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         <section className="surface-panel rounded-xl overflow-hidden">
           <div className="p-5 border-b border-[#DCE2C4] flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-[#303329]">Store Directory (60 Stores)</h2>
+              <h2 className="text-base font-semibold text-[#303329]">Store List (60 Stores)</h2>
               <p className="text-xs text-[#5A604D] mt-0.5">
-                All 60 real stores from store_master.csv mapped to region, city, and live feedback counts.
+                All 60 stores with their region, city, and recent message counts.
               </p>
             </div>
             <input
@@ -169,10 +169,10 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         <section className="surface-panel rounded-xl overflow-hidden">
           <div className="p-5 border-b border-[#DCE2C4]">
             <h2 className="text-base font-semibold text-[#303329]">
-              Operational Issue Taxonomy ({issueCategories.length} Categories)
+              Problem Types ({issueCategories.length} Categories)
             </h2>
             <p className="text-xs text-[#5A604D] mt-0.5">
-              Structured retail issue schema linking multilingual utterances to canonical issue classes and default severity tiers.
+              List of store problems, default teams, and urgency levels.
             </p>
           </div>
           <div className="divide-y divide-[#DCE2C4]/70 max-h-[540px] overflow-y-auto">
@@ -201,9 +201,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       {activeTab === 'departments' && (
         <section className="surface-panel rounded-xl overflow-hidden">
           <div className="p-5 border-b border-[#DCE2C4]">
-            <h2 className="text-base font-semibold text-[#303329]">Department Ownership &amp; SLA Mapping</h2>
+            <h2 className="text-base font-semibold text-[#303329]">Who Handles What</h2>
             <p className="text-xs text-[#5A604D] mt-0.5">
-              Default routing leads and response SLA targets when issues enter the Action Center.
+              Default team leads and reply times for urgent issues.
             </p>
           </div>
           <div className="divide-y divide-[#DCE2C4]">
@@ -215,11 +215,11 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                 <div className="md:col-span-3">
                   <div className="font-semibold text-[#303329]">{row.functionName}</div>
                   <div className="text-[11px] text-[#5A604D] mt-0.5">
-                    {row.categoriesCount} taxonomy categories owned
+                    {row.categoriesCount} problem types owned
                   </div>
                 </div>
                 <div className="md:col-span-5">
-                  <label className="text-[11px] text-[#5A604D] block mb-1">Primary Escalation Lead</label>
+                  <label className="text-[11px] text-[#5A604D] block mb-1">Team Lead</label>
                   <input
                     type="text"
                     value={row.lead}
@@ -232,7 +232,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                   />
                 </div>
                 <div className="md:col-span-4">
-                  <label className="text-[11px] text-[#5A604D] block mb-1">High-Severity Response SLA (Hours)</label>
+                  <label className="text-[11px] text-[#5A604D] block mb-1">Target Reply Time (Hours)</label>
                   <input
                     type="number"
                     min={1}
@@ -255,16 +255,16 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       {activeTab === 'severity' && (
         <section className="surface-panel rounded-xl p-6 space-y-6">
           <div>
-            <h2 className="text-base font-semibold text-[#303329]">Severity Classification Rules &amp; Thresholds</h2>
+            <h2 className="text-base font-semibold text-[#303329]">How Serious Is It?</h2>
             <p className="text-xs text-[#5A604D] mt-0.5">
-              Controls how incoming feedback is scored and clustered into Critical, High, Medium, and Low tiers.
+              Adjust when AI flags rising problems or asks for a quick human check.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div className="p-4 rounded-xl bg-[#F1E8C7]/55 border border-[#DCE2C4] space-y-3">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#303329] font-medium">Emerging Surge Trigger</span>
+                <span className="text-[#303329] font-medium">Rising Problem Trigger</span>
                 <span className="font-mono font-semibold text-[#B83B33]">+{minSurgePct}% WoW</span>
               </div>
               <input
@@ -277,13 +277,13 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                 className="w-full accent-[#343D25]"
               />
               <p className="text-[11px] text-[#5A604D]">
-                Flags store-level spikes even when absolute weekly count is as low as 4 reports.
+                Flags store spikes even when weekly reports are as low as 4.
               </p>
             </div>
 
             <div className="p-4 rounded-xl bg-[#F1E8C7]/55 border border-[#DCE2C4] space-y-3">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#303329] font-medium">Minimum Routing Confidence</span>
+                <span className="text-[#303329] font-medium">Minimum AI Certainty</span>
                 <span className="font-mono font-semibold text-[#343D25]">{minConfidence}%</span>
               </div>
               <input
@@ -296,13 +296,13 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                 className="w-full accent-[#9CA764]"
               />
               <p className="text-[11px] text-[#5A604D]">
-                Predictions below this threshold route to analyst triage before Action Center creation.
+                Messages below this score are flagged for human review first.
               </p>
             </div>
 
             <div className="p-4 rounded-xl bg-[#F1E8C7]/55 border border-[#DCE2C4] space-y-3">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#303329] font-medium">De-duplication Cosine Threshold</span>
+                <span className="text-[#303329] font-medium">Matching Report Threshold</span>
                 <span className="font-mono font-semibold text-[#343D25]">{dedupSimilarityThreshold}%</span>
               </div>
               <input
@@ -315,7 +315,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                 className="w-full accent-[#343D25]"
               />
               <p className="text-[11px] text-[#5A604D]">
-                Minimum semantic similarity required to merge cross-channel reports for the same store within 72h.
+                How closely two messages must match to be grouped together within 72h.
               </p>
             </div>
           </div>
@@ -325,9 +325,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       {activeTab === 'escalation' && (
         <section className="surface-panel rounded-xl p-6 space-y-5">
           <div>
-            <h2 className="text-base font-semibold text-[#303329]">Governance &amp; Escalation Policies</h2>
+            <h2 className="text-base font-semibold text-[#303329]">Urgent Issue Rules</h2>
             <p className="text-xs text-[#5A604D] mt-0.5">
-              Immutable head-office risk guardrails combined with configurable operational routing rules.
+              Built-in safety rules and team routing options.
             </p>
           </div>
 
@@ -337,15 +337,15 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[#303329]">
                   <Lock className="w-3.5 h-3.5 text-[#B83B33]" />
-                  <span>Mandatory High-Severity Treatment (Safety, Allergens, Hygiene, Staff Misconduct)</span>
+                  <span>Safety Issues Are Always Urgent (Safety, Allergens, Hygiene, Staff Conduct)</span>
                 </div>
                 <p className="text-xs text-[#5A604D]">
-                  Always overrides low report volume and routes immediately to Critical/High escalation queues. Locked by corporate governance.
+                  Always sent straight to the urgent queue, even from a single report. Locked for safety.
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B83B33] shrink-0">
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Enforced (Locked)</span>
+                <span>Always On</span>
               </span>
             </div>
 
@@ -353,10 +353,10 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             <div className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div className="space-y-1">
                 <div className="text-xs font-semibold text-[#303329]">
-                  Quarantine Unverified Single-Source Feedback
+                  Hold Unconfirmed Reports for Review
                 </div>
                 <p className="text-xs text-[#5A604D]">
-                  Prevents uncorroborated or secondhand comments from automatically creating confirmed operational incidents.
+                  Holds unconfirmed single reports until a manager checks them.
                 </p>
               </div>
               <button
@@ -380,10 +380,10 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             <div className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div className="space-y-1">
                 <div className="text-xs font-semibold text-[#303329]">
-                  Weekly Executive Regional Brief Distribution (Monday 08:00 IST)
+                  Weekly Summary for Regional Managers (Monday 08:00 IST)
                 </div>
                 <p className="text-xs text-[#5A604D]">
-                  Compiles one-page Top 5 issue reports with verbatim evidence for all five Regional Directors.
+                  Prepares one-page Top 5 problem reports with sample quotes for each region.
                 </p>
               </div>
               <button
@@ -409,9 +409,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       {activeTab === 'languages' && (
         <section className="surface-panel rounded-xl overflow-hidden">
           <div className="p-5 border-b border-[#DCE2C4]">
-            <h2 className="text-base font-semibold text-[#303329]">Multilingual Ingestion &amp; Normalization Preferences</h2>
+            <h2 className="text-base font-semibold text-[#303329]">Languages</h2>
             <p className="text-xs text-[#5A604D] mt-0.5">
-              Original vernacular and transliterated text is always preserved alongside normalized English representations.
+              Original messages are always saved alongside the English text read by AI.
             </p>
           </div>
           <div className="divide-y divide-[#DCE2C4]">
@@ -423,7 +423,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                 <div>
                   <div className="font-semibold text-[#303329]">{lang.code}</div>
                   <div className="text-[11px] text-[#5A604D] mt-0.5">
-                    Script support: {lang.script} · Normalization coverage:{' '}
+                    Script: {lang.script} · AI coverage:{' '}
                     <span className="font-mono font-semibold text-[#343D25]">{lang.coverage}</span>
                   </div>
                 </div>

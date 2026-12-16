@@ -30,35 +30,35 @@ interface HeaderProps {
 const PAGE_TITLES: Record<NavPageId, { title: string; subtitle: string }> = {
   overview: {
     title: 'Overview',
-    subtitle: 'See what customers and staff are reporting across 60 stores, test the AI live, and track key trends.',
+    subtitle: 'See what customers and staff are saying and what to fix first.',
   },
   feedback: {
     title: 'Customer Feedback',
-    subtitle: 'Read real reviews, app comments, staff notes, and call transcripts with AI-predicted labels.',
+    subtitle: 'Add feedback and see what AI found in it.',
   },
   issues: {
     title: 'Problem Categories',
-    subtitle: 'Browse all 30 problem types ranked by report count, affected stores, and responsible team.',
+    subtitle: 'See the types of problems and how many reports each has.',
   },
   emerging: {
     title: 'Rising Problems',
-    subtitle: 'Spot small store problems that are increasing quickly so teams can fix them early.',
+    subtitle: 'See problems that are growing fast at a store.',
   },
   regional: {
     title: 'Store Reports',
-    subtitle: 'View simple weekly summaries, top problems, affected stores, and trend charts for each region.',
+    subtitle: 'See a weekly summary of top problems by region.',
   },
   actions: {
     title: 'Take Action',
-    subtitle: 'See problems that need fixing, which department owns each task, and what to do next.',
+    subtitle: 'Assign problems to teams and track progress.',
   },
   performance: {
     title: 'AI Performance',
-    subtitle: 'Understand how accurate the AI is on offline tests compared to live predictions.',
+    subtitle: 'See how accurate the AI is.',
   },
   settings: {
     title: 'Settings',
-    subtitle: 'View all 60 stores, problem categories, safety rules, and team responsibilities.',
+    subtitle: 'Manage stores, problem types, teams and rules.',
   },
 };
 
