@@ -33,16 +33,18 @@ interface EmergingAlertsPageProps {
   globalRegion: RegionId;
   escalatedAlertIds: string[];
   onEscalateAlert: (alert: EmergingAlert) => void;
-  onNavigateOverview?: () => void;
+  onNavigateIssues?: () => void;
+  onNavigateActions?: () => void;
 }
 
 export function EmergingAlertsPage({
   globalRegion,
   escalatedAlertIds,
   onEscalateAlert,
-  onNavigateOverview,
+  onNavigateIssues,
+  onNavigateActions,
 }: EmergingAlertsPageProps) {
-  const { emergingAlerts, deduplicatedClusters, bundleLoading } = useUserDashboard();
+  const { emergingAlerts, issueCategories, deduplicatedClusters, bundleLoading } = useUserDashboard();
 
   const alerts = useMemo(() => {
     const filtered =
@@ -60,7 +62,7 @@ export function EmergingAlertsPage({
   const isEscalated = (alert: EmergingAlert) =>
     alert.status === 'Escalated' || escalatedAlertIds.includes(alert.id);
 
-  // Scatter radar data: X = Absolute Current Volume (low!), Y = Weekly % Acceleration (high!)
+  // Scatter data built strictly from the user's real workspace records (zero hardcoded demo points)
   const scatterData = useMemo(() => {
     const emergingPoints = alerts.map((a) => ({
       id: a.id,
@@ -70,17 +72,29 @@ export function EmergingAlertsPage({
       increasePct: a.increasePct,
       anomalyScore: a.anomalyScore,
       severity: a.severity,
-      type: 'emerging',
+      type: 'emerging' as const,
     }));
-    // Contrast with high-volume routine issues that are NOT anomalies
-    const routineBaseline = [
-      { id: 'R1', label: 'Routine: Weekend parking queues (Chain)', storeId: 'MULTI', volume: 88, increasePct: 9, anomalyScore: 32, severity: 'Low', type: 'routine' },
-      { id: 'R2', label: 'Routine: Checkout queue wait (Chain)', storeId: 'MULTI', volume: 74, increasePct: 8, anomalyScore: 41, severity: 'Medium', type: 'routine' },
-      { id: 'R3', label: 'Routine: Loyalty points delay (Chain)', storeId: 'MULTI', volume: 52, increasePct: -9, anomalyScore: 22, severity: 'Low', type: 'routine' },
-      { id: 'R4', label: 'Routine: Produce wilting baseline', storeId: 'MULTI', volume: 63, increasePct: 6, anomalyScore: 36, severity: 'Medium', type: 'routine' },
-    ];
-    return [...emergingPoints, ...routineBaseline];
-  }, [alerts]);
+
+    const alertIssueNames = new Set(alerts.map((a) => a.issueName.toLowerCase()));
+    const normalIssuePoints = issueCategories
+      .filter((c) => !alertIssueNames.has(c.name.toLowerCase()))
+      .map((c) => ({
+        id: c.id,
+        label: c.name,
+        storeId: c.sampleStoreIds[0] ?? 'STORE',
+        volume: c.reports,
+        increasePct: Math.round(c.weeklyTrendPct),
+        anomalyScore: c.actionabilityPct,
+        severity: c.severity,
+        type: 'routine' as const,
+      }));
+
+    return [...emergingPoints, ...normalIssuePoints];
+  }, [alerts, issueCategories]);
+
+  const maxScatterX = Math.max(5, ...scatterData.map((d) => d.volume));
+  const maxScatterY = Math.max(50, ...scatterData.map((d) => d.increasePct));
+  const minScatterY = Math.min(0, ...scatterData.map((d) => d.increasePct));
 
   const linkedCluster = selectedAlert?.mergedIncidentId
     ? deduplicatedClusters.filter((c) => c.mergedIncidentId === selectedAlert.mergedIncidentId)
@@ -161,95 +175,109 @@ export function EmergingAlertsPage({
               </div>
             </div>
             <div className="h-[220px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <ScatterChart margin={{ top: 12, right: 16, bottom: 16, left: -8 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(48,51,41,0.10)" />
-                  <ReferenceArea
-                    x1={0}
-                    x2={20}
-                    y1={200}
-                    y2={560}
-                    fill="rgba(184, 59, 51, 0.08)"
-                    stroke="rgba(184, 59, 51, 0.35)"
-                    strokeDasharray="4 4"
-                  />
-                  <XAxis
-                    type="number"
-                    dataKey="volume"
-                    name="Reports This Week"
-                    domain={[0, 100]}
-                    tick={{ fill: '#5A604D', fontSize: 10, fontFamily: 'JetBrains Mono' }}
-                    label={{
-                      value: 'Reports This Week (Fewer reports can still be urgent!)',
-                      position: 'insideBottom',
-                      offset: -8,
-                      fill: '#5A604D',
-                      fontSize: 10,
-                    }}
-                  />
-                  <YAxis
-                    type="number"
-                    dataKey="increasePct"
-                    name="Weekly Jump"
-                    unit="%"
-                    domain={[-50, 560]}
-                    tick={{ fill: '#5A604D', fontSize: 10, fontFamily: 'JetBrains Mono' }}
-                  />
-                  <ZAxis type="number" dataKey="anomalyScore" range={[55, 220]} />
-                  <Tooltip
-                    cursor={{ strokeDasharray: '3 3', stroke: '#343D25' }}
-                    content={({ active, payload }) => {
-                      if (!active || !payload?.length) return null;
-                      const pt = payload[0].payload;
-                      return (
-                        <div className="bg-[#FAF7EC] border border-[#DCE2C4] rounded-lg px-3 py-2 text-xs shadow-xl text-[#303329]">
-                          <div className="font-semibold text-[#303329]">{pt.label}</div>
-                          <div className="font-mono tabular-nums text-[#5A604D] mt-1">
-                            Reports: {pt.volume} · Change:{' '}
-                            <span className={pt.increasePct > 100 ? 'text-[#B83B33] font-semibold' : 'text-[#5A604D]'}>
-                              {pt.increasePct > 0 ? '+' : ''}
-                              {pt.increasePct}%
-                            </span>
+              {scatterData.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center px-4">
+                  <p className="text-xs font-medium text-[#303329]">
+                    No chart data yet for this account.
+                  </p>
+                  <p className="text-[11px] text-[#5A604D] mt-1 max-w-sm">
+                    Once store issues are recorded in your workspace, this chart plots report count vs. weekly growth.
+                  </p>
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <ScatterChart margin={{ top: 12, right: 16, bottom: 16, left: -8 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(48,51,41,0.10)" />
+                    {alerts.length > 0 && (
+                      <ReferenceArea
+                        x1={0}
+                        x2={Math.max(4, Math.ceil(maxScatterX * 0.6))}
+                        y1={Math.min(100, Math.round(maxScatterY * 0.4))}
+                        y2={Math.ceil(maxScatterY * 1.15)}
+                        fill="rgba(184, 59, 51, 0.08)"
+                        stroke="rgba(184, 59, 51, 0.35)"
+                        strokeDasharray="4 4"
+                      />
+                    )}
+                    <XAxis
+                      type="number"
+                      dataKey="volume"
+                      name="Reports This Week"
+                      allowDecimals={false}
+                      domain={[0, Math.ceil(maxScatterX * 1.15)]}
+                      tick={{ fill: '#5A604D', fontSize: 10, fontFamily: 'JetBrains Mono' }}
+                      label={{
+                        value: 'Reports This Week',
+                        position: 'insideBottom',
+                        offset: -8,
+                        fill: '#5A604D',
+                        fontSize: 10,
+                      }}
+                    />
+                    <YAxis
+                      type="number"
+                      dataKey="increasePct"
+                      name="Weekly Jump"
+                      unit="%"
+                      domain={[Math.min(-10, Math.floor(minScatterY * 1.1)), Math.ceil(maxScatterY * 1.15)]}
+                      tick={{ fill: '#5A604D', fontSize: 10, fontFamily: 'JetBrains Mono' }}
+                    />
+                    <ZAxis type="number" dataKey="anomalyScore" range={[65, 220]} />
+                    <Tooltip
+                      cursor={{ strokeDasharray: '3 3', stroke: '#343D25' }}
+                      content={({ active, payload }) => {
+                        if (!active || !payload?.length) return null;
+                        const pt = payload[0].payload;
+                        return (
+                          <div className="bg-[#FAF7EC] border border-[#DCE2C4] rounded-lg px-3 py-2 text-xs shadow-xl text-[#303329]">
+                            <div className="font-semibold text-[#303329]">{pt.label}</div>
+                            <div className="font-mono tabular-nums text-[#5A604D] mt-1">
+                              Reports: {pt.volume} · Change:{' '}
+                              <span className={pt.increasePct > 100 ? 'text-[#B83B33] font-semibold' : 'text-[#5A604D]'}>
+                                {pt.increasePct > 0 ? '+' : ''}
+                                {pt.increasePct}%
+                              </span>
+                            </div>
+                            <div className="font-mono tabular-nums text-[#343D25] text-[11px] font-semibold">
+                              {pt.type === 'emerging' ? 'Urgency Score' : 'Needs Action'}: {pt.anomalyScore}{pt.type === 'emerging' ? '/100' : '%'}
+                            </div>
                           </div>
-                          <div className="font-mono tabular-nums text-[#343D25] text-[11px] font-semibold">
-                            Urgency Score: {pt.anomalyScore}/100
-                          </div>
-                        </div>
-                      );
-                    }}
-                  />
-                  <Scatter
-                    data={scatterData}
-                    onClick={(point) => {
-                      const datum = (point as { payload?: { type?: string; id?: string } })?.payload;
-                      if (datum?.type === 'emerging' && datum?.id) {
-                        setSelectedId(datum.id);
-                      }
-                    }}
-                  >
-                    {scatterData.map((entry) => {
-                      const isSel = selectedAlert?.id === entry.id;
-                      const fill =
-                        entry.type === 'routine'
-                          ? '#8D947E'
-                          : entry.severity === 'Critical'
-                            ? '#B83B33'
-                            : entry.severity === 'High'
-                              ? '#B86A1B'
-                              : '#6C7838';
-                      return (
-                        <Cell
-                          key={entry.id}
-                          fill={fill}
-                          stroke={isSel ? '#20251C' : 'transparent'}
-                          strokeWidth={isSel ? 2 : 0}
-                          className={entry.type === 'emerging' ? 'cursor-pointer' : ''}
-                        />
-                      );
-                    })}
-                  </Scatter>
-                </ScatterChart>
-              </ResponsiveContainer>
+                        );
+                      }}
+                    />
+                    <Scatter
+                      data={scatterData}
+                      onClick={(point) => {
+                        const datum = (point as { payload?: { type?: string; id?: string } })?.payload;
+                        if (datum?.type === 'emerging' && datum?.id) {
+                          setSelectedId(datum.id);
+                        }
+                      }}
+                    >
+                      {scatterData.map((entry) => {
+                        const isSel = selectedAlert?.id === entry.id;
+                        const fill =
+                          entry.type === 'routine'
+                            ? '#8D947E'
+                            : entry.severity === 'Critical'
+                              ? '#B83B33'
+                              : entry.severity === 'High'
+                                ? '#B86A1B'
+                                : '#6C7838';
+                        return (
+                          <Cell
+                            key={entry.id}
+                            fill={fill}
+                            stroke={isSel ? '#20251C' : 'transparent'}
+                            strokeWidth={isSel ? 2 : 0}
+                            className={entry.type === 'emerging' ? 'cursor-pointer' : ''}
+                          />
+                        );
+                      })}
+                    </Scatter>
+                  </ScatterChart>
+                </ResponsiveContainer>
+              )}
             </div>
           </div>
         </div>
@@ -260,15 +288,26 @@ export function EmergingAlertsPage({
           <p className="text-sm font-medium text-[#303329]">
             No growing problems yet. They appear when 2 or more reports mention the same issue at the same store.
           </p>
-          {onNavigateOverview && (
-            <button
-              type="button"
-              onClick={onNavigateOverview}
-              className="px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg"
-            >
-              Submit Feedback
-            </button>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            {onNavigateIssues && (
+              <button
+                type="button"
+                onClick={onNavigateIssues}
+                className="px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg cursor-pointer"
+              >
+                Explore Problem Categories
+              </button>
+            )}
+            {onNavigateActions && (
+              <button
+                type="button"
+                onClick={onNavigateActions}
+                className="px-4 py-2 text-xs font-medium text-[#303329] bg-[#F1E8C7] hover:bg-[#DCE2C4] border border-[#DCE2C4] rounded-lg cursor-pointer"
+              >
+                View Take Action
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <section className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

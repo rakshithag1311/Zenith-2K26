@@ -610,7 +610,8 @@ export default function App() {
               globalRegion={region}
               escalatedAlertIds={escalatedAlertIds}
               onEscalateAlert={handleEscalateEmergingAlert}
-              onNavigateOverview={() => setActivePage('overview')}
+              onNavigateIssues={() => setActivePage('issues')}
+              onNavigateActions={() => setActivePage('actions')}
             />
           )}
 
