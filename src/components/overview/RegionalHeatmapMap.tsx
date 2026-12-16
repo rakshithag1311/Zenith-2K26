@@ -1,5 +1,15 @@
-import { ArrowUpRight, Flame, MapPin, TrendingUp } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRight, ArrowUpRight, CheckCircle2, Flame, MapPin, ShieldAlert, TrendingUp } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useSharedRegionalReports } from '../../services/intelligenceService';
 import { RegionId, StoreMapNode } from '../../types/intelligence';
 import { SeverityText } from '../ui/SeverityText';
@@ -10,8 +20,6 @@ interface RegionalHeatmapMapProps {
   onNavigateToEmerging: () => void;
 }
 
-type MatrixMetricMode = 'riskScore' | 'sentiment' | 'predDelta';
-
 const REGIONS_ORDER: { id: Exclude<RegionId, 'all'>; label: string }[] = [
   { id: 'south', label: 'South' },
   { id: 'west', label: 'West' },
@@ -20,28 +28,101 @@ const REGIONS_ORDER: { id: Exclude<RegionId, 'all'>; label: string }[] = [
   { id: 'central', label: 'Central' },
 ];
 
+function RegionalMiniDiagram() {
+  return (
+    <svg viewBox="0 0 260 66" className="w-full max-w-[260px] h-auto select-none" aria-hidden="true">
+      {/* Step 1: Store */}
+      <rect x="4" y="14" width="60" height="38" rx="8" fill="#FAF7EC" stroke="#343D25" strokeWidth="1.8" />
+      <rect x="14" y="22" width="16" height="12" rx="2" fill="#9CA764" />
+      <line x1="35" y1="26" x2="54" y2="26" stroke="#343D25" strokeWidth="2" strokeLinecap="round" />
+      <line x1="35" y1="32" x2="50" y2="32" stroke="#5A604D" strokeWidth="1.8" strokeLinecap="round" />
+      <text x="34" y="45" textAnchor="middle" fill="#303329" fontSize="7.5" fontWeight="700">Stores</text>
+
+      {/* Arrow 1 */}
+      <line x1="68" y1="33" x2="92" y2="33" stroke="#343D25" strokeWidth="1.8" strokeDasharray="3 2" />
+      <polygon points="91,29 98,33 91,37" fill="#343D25" />
+
+      {/* Step 2: AI Group */}
+      <rect x="100" y="14" width="60" height="38" rx="8" fill="#343D25" />
+      <circle cx="130" cy="28" r="7" fill="#9CA764" />
+      <circle cx="130" cy="28" r="3" fill="#FAF7EC" />
+      <text x="130" y="45" textAnchor="middle" fill="#FAF7EC" fontSize="7.5" fontWeight="700">AI Sorts</text>
+
+      {/* Arrow 2 */}
+      <line x1="164" y1="33" x2="188" y2="33" stroke="#343D25" strokeWidth="1.8" strokeDasharray="3 2" />
+      <polygon points="187,29 194,33 187,37" fill="#343D25" />
+
+      {/* Step 3: Team Fix */}
+      <rect x="196" y="14" width="60" height="38" rx="8" fill="#DCE2C4" stroke="#343D25" strokeWidth="1.8" />
+      <circle cx="226" cy="28" r="7" fill="#2E6F40" />
+      <path d="M222.5 28 L225 30.5 L229.5 25.5" fill="none" stroke="#FAF7EC" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="226" y="45" textAnchor="middle" fill="#303329" fontSize="7.5" fontWeight="700">Team Fixes</text>
+    </svg>
+  );
+}
+
 export function RegionalHeatmapMap({
   selectedRegion,
   onSelectRegion,
   onNavigateToEmerging,
 }: RegionalHeatmapMapProps) {
   const { storeMapNodes, regionalHeatmap, loading } = useSharedRegionalReports();
-  const [viewMode, setViewMode] = useState<'heatmap' | 'map'>('heatmap');
-  const [metricMode, setMetricMode] = useState<MatrixMetricMode>('riskScore');
+  const [viewMode, setViewMode] = useState<'summary' | 'map'>('summary');
   const [pickedStore, setSelectedStore] = useState<StoreMapNode | null>(null);
-  const [hoveredCell, setHoveredCell] = useState<{
-    theme: string;
-    regionLabel: string;
-    riskScore: number;
-    sentiment: number;
-    volume: number;
-    predDelta: string;
-  } | null>(null);
+
+  const regionCards = useMemo(() => {
+    return REGIONS_ORDER.map((reg) => {
+      let totalReports = 0;
+      let moodSum = 0;
+      let riskSum = 0;
+      let topProblem = 'General Feedback';
+      let topDepartment = 'Store Operations';
+      let maxRisk = -1;
+
+      regionalHeatmap.forEach((row) => {
+        const cell = row.cells[reg.id];
+        if (!cell) return;
+        totalReports += cell.volume;
+        moodSum += cell.sentiment;
+        riskSum += cell.riskScore;
+        if (cell.riskScore > maxRisk) {
+          maxRisk = cell.riskScore;
+          topProblem = row.theme;
+          topDepartment = row.department;
+        }
+      });
+
+      const count = Math.max(1, regionalHeatmap.length);
+      const avgMood = Math.round(moodSum / count);
+      const avgRisk = Math.round(riskSum / count);
+      const status =
+        maxRisk >= 80
+          ? { label: 'Needs Attention', badgeClass: 'bg-[#B83B33]/12 text-[#B83B33] border-[#B83B33]/30', barColor: '#B83B33' }
+          : maxRisk >= 65
+            ? { label: 'Watch Closely', badgeClass: 'bg-[#B86A1B]/12 text-[#B86A1B] border-[#B86A1B]/30', barColor: '#B86A1B' }
+            : { label: 'Doing Well', badgeClass: 'bg-[#2E6F40]/12 text-[#2E6F40] border-[#2E6F40]/30', barColor: '#2E6F40' };
+
+      const storeCount = storeMapNodes.filter((s) => s.region === reg.id).length;
+
+      return {
+        id: reg.id,
+        label: reg.label,
+        totalReports,
+        avgMood,
+        avgRisk,
+        maxRisk,
+        topProblem,
+        topDepartment,
+        storeCount,
+        status,
+      };
+    });
+  }, [regionalHeatmap, storeMapNodes]);
 
   if (loading || storeMapNodes.length === 0) {
     return (
       <section className="surface-panel rounded-xl p-6 text-xs text-[#5A604D]">
-        {loading ? 'Loading regional store map...' : 'Regional store view unavailable.'}
+        {loading ? 'Loading regional store summary...' : 'Regional store summary unavailable.'}
       </section>
     );
   }
@@ -55,210 +136,228 @@ export function RegionalHeatmapMap({
       ? storeMapNodes
       : storeMapNodes.filter((s) => s.region === selectedRegion);
 
-  const getCellStyle = (risk: number, sentiment: number, mode: MatrixMetricMode) => {
-    if (mode === 'sentiment') {
-      if (sentiment < 45) return 'bg-[#B83B33]/14 text-[#7F231D] border-[#B83B33]/35';
-      if (sentiment < 58) return 'bg-[#B86A1B]/14 text-[#7A4510] border-[#B86A1B]/30';
-      if (sentiment < 68) return 'bg-[#9CA764]/28 text-[#303329] border-[#9CA764]/45';
-      return 'bg-[#DCE2C4]/80 text-[#2E6F40] border-[#9CA764]/50';
-    }
-    if (risk >= 80) return 'bg-[#B83B33]/16 text-[#7F231D] border-[#B83B33]/35';
-    if (risk >= 65) return 'bg-[#B86A1B]/15 text-[#7A4510] border-[#B86A1B]/30';
-    if (risk >= 50) return 'bg-[#9CA764]/28 text-[#303329] border-[#9CA764]/45';
-    return 'bg-[#DCE2C4]/70 text-[#343D25] border-[#DCE2C4]';
-  };
+  const spotlightRegion =
+    (selectedRegion !== 'all'
+      ? regionCards.find((r) => r.id === selectedRegion)
+      : [...regionCards].sort((a, b) => b.maxRisk - a.maxRisk)[0]) ?? regionCards[0];
 
   return (
     <section className="surface-panel rounded-xl overflow-hidden">
+      {/* Header */}
       <div className="px-6 py-4 border-b border-[#DCE2C4] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-[#303329] tracking-tight">
-            Which Regions Have the Most Problems?
+            Which Regions Need Help Most?
           </h2>
           <p className="text-xs text-[#5A604D] mt-0.5">
-            Compare customer mood and expected changes across 248 retail stores.
+            Click a region card to filter your view, or switch to the Store Map to inspect individual stores.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center p-1 bg-[#F1E8C7] border border-[#DCE2C4] rounded-lg">
-            <button
-              type="button"
-              onClick={() => setViewMode('heatmap')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                viewMode === 'heatmap'
-                  ? 'bg-[#343D25] text-[#FAF7EC]'
-                  : 'text-[#5A604D] hover:text-[#303329]'
-              }`}
-            >
-              Problems by Region
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('map')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                viewMode === 'map'
-                  ? 'bg-[#343D25] text-[#FAF7EC]'
-                  : 'text-[#5A604D] hover:text-[#303329]'
-              }`}
-            >
-              Store Map
-            </button>
-          </div>
+        <div className="inline-flex items-center p-1 bg-[#F1E8C7] border border-[#DCE2C4] rounded-lg self-start lg:self-auto">
+          <button
+            type="button"
+            onClick={() => setViewMode('summary')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              viewMode === 'summary'
+                ? 'bg-[#343D25] text-[#FAF7EC]'
+                : 'text-[#5A604D] hover:text-[#303329]'
+            }`}
+          >
+            Region Summary
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('map')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              viewMode === 'map'
+                ? 'bg-[#343D25] text-[#FAF7EC]'
+                : 'text-[#5A604D] hover:text-[#303329]'
+            }`}
+          >
+            Store Map
+          </button>
         </div>
       </div>
 
-      {viewMode === 'heatmap' ? (
-        <div className="p-6">
-          {/* Metric Lens Selector */}
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'riskScore', label: 'Problem Level' },
-                  { id: 'sentiment', label: 'Customer Mood' },
-                  { id: 'predDelta', label: 'Expected Change in 2 Weeks' },
-                ] as { id: MatrixMetricMode; label: string }[]
-              ).map((m) => (
+      {viewMode === 'summary' ? (
+        <div className="p-6 space-y-6">
+          {/* 5 Simple Regional Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+            {regionCards.map((reg) => {
+              const isSelected = selectedRegion === reg.id;
+              const isDimmed = selectedRegion !== 'all' && !isSelected;
+
+              return (
                 <button
-                  key={m.id}
+                  key={reg.id}
                   type="button"
-                  onClick={() => setMetricMode(m.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                    metricMode === m.id
-                      ? 'bg-[#9CA764]/28 border-[#9CA764] text-[#20251C]'
-                      : 'bg-[#F1E8C7]/50 border-[#DCE2C4] text-[#5A604D] hover:text-[#303329]'
-                  }`}
+                  onClick={() => onSelectRegion(isSelected ? 'all' : reg.id)}
+                  className={`text-left rounded-xl p-4 border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                    isSelected
+                      ? 'bg-[#DCE2C4]/65 border-[#343D25] shadow-sm'
+                      : 'bg-[#F1E8C7]/55 border-[#DCE2C4] hover:border-[#9CA764]'
+                  } ${isDimmed ? 'opacity-55 hover:opacity-100' : ''}`}
                 >
-                  {m.label}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[#303329]">{reg.label}</span>
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${reg.status.badgeClass}`}
+                      >
+                        {reg.status.label}
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] text-[#5A604D] mb-1">
+                        <span>Customer Mood</span>
+                        <span className="font-mono font-semibold text-[#303329]">{reg.avgMood}/100</span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-[#DCE2C4] overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${reg.avgMood}%`,
+                            backgroundColor: reg.avgMood >= 60 ? '#2E6F40' : reg.avgMood >= 50 ? '#9CA764' : '#B86A1B',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[#DCE2C4] space-y-1">
+                    <div className="text-[11px] text-[#5A604D]">Top Problem</div>
+                    <div className="text-xs font-semibold text-[#303329] line-clamp-1">
+                      {reg.topProblem}
+                    </div>
+                    <div className="text-[11px] font-mono text-[#5A604D] pt-0.5">
+                      {reg.totalReports.toLocaleString('en-IN')} reports · {reg.topDepartment}
+                    </div>
+                  </div>
                 </button>
-              ))}
-            </div>
-
-            <div className="text-xs text-[#5A604D]">
-              Click a region to see only its data
-            </div>
+              );
+            })}
           </div>
 
-          {/* Interactive Heatmap Grid */}
-          <div className="overflow-x-auto">
-            <table className="w-full border-separate border-spacing-1.5 min-w-[640px]">
-              <thead>
-                <tr>
-                  <th className="text-left text-xs font-medium text-[#5A604D] pb-2 pl-2 w-56">
-                    Problem Area
-                  </th>
-                  {REGIONS_ORDER.map((reg) => {
-                    const active = selectedRegion === reg.id;
-                    return (
-                      <th key={reg.id} className="pb-2 text-center">
-                        <button
-                          type="button"
-                          onClick={() => onSelectRegion(active ? 'all' : reg.id)}
-                          className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-[#343D25] text-[#FAF7EC]'
-                              : 'text-[#303329] hover:bg-[#DCE2C4]/70'
-                          }`}
-                        >
-                          {reg.label}
-                        </button>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {regionalHeatmap.map((row) => (
-                  <tr key={row.theme}>
-                    <td className="py-1 pl-2 pr-3">
-                      <div className="text-xs font-medium text-[#303329]">{row.theme}</div>
-                      <div className="text-[11px] text-[#5A604D]">{row.department}</div>
-                    </td>
-                    {REGIONS_ORDER.map((reg) => {
-                      const cell = row.cells[reg.id];
-                      const isDimmed = selectedRegion !== 'all' && selectedRegion !== reg.id;
-                      const primaryDisplay =
-                        metricMode === 'riskScore'
-                          ? `${cell.riskScore}`
-                          : metricMode === 'sentiment'
-                            ? `${cell.sentiment}/100`
-                            : cell.predDelta;
-
-                      return (
-                        <td key={reg.id} className="p-0">
-                          <button
-                            type="button"
-                            onMouseEnter={() =>
-                              setHoveredCell({
-                                theme: row.theme,
-                                regionLabel: reg.label,
-                                ...cell,
-                              })
-                            }
-                            onFocus={() =>
-                              setHoveredCell({
-                                theme: row.theme,
-                                regionLabel: reg.label,
-                                ...cell,
-                              })
-                            }
-                            onClick={() => onSelectRegion(selectedRegion === reg.id ? 'all' : reg.id)}
-                            className={`w-full py-3 px-2 rounded-lg border text-center transition-all cursor-pointer ${getCellStyle(
-                              cell.riskScore,
-                              cell.sentiment,
-                              metricMode
-                            )} ${isDimmed ? 'opacity-35' : 'opacity-100 hover:scale-[1.02]'}`}
-                          >
-                            <div className="font-mono tabular-nums text-sm font-semibold leading-none">
-                              {primaryDisplay}
-                            </div>
-                            <div className="font-mono tabular-nums text-[10px] opacity-85 mt-1">
-                              {cell.volume} reports · {cell.predDelta}
-                            </div>
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Live Inspection Strip below Matrix */}
-          <div className="mt-4 pt-4 border-t border-[#DCE2C4] flex flex-wrap items-center justify-between gap-4 text-xs">
-            {hoveredCell ? (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#5A604D]">
-                <span className="font-semibold text-[#303329]">
-                  {hoveredCell.theme} · {hoveredCell.regionLabel} Region
-                </span>
-                <span className="opacity-50">/</span>
-                <span className="font-mono tabular-nums">
-                  Problem Level <strong className="text-[#B83B33]">{hoveredCell.riskScore}</strong>
-                </span>
-                <span className="opacity-50">·</span>
-                <span className="font-mono tabular-nums">
-                  Customer Mood <strong className="text-[#2E6F40]">{hoveredCell.sentiment}/100</strong>
-                </span>
-                <span className="opacity-50">·</span>
-                <span className="font-mono tabular-nums">
-                  2-Week Outlook <strong className="text-[#343D25]">{hoveredCell.predDelta}</strong>
-                </span>
+          {/* Simple Visual Chart + Easy Action Spotlight */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Clean Bar Chart: Reports per Region */}
+            <div className="lg:col-span-7 bg-[#F1E8C7]/45 border border-[#DCE2C4] rounded-xl p-5 flex flex-col justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#303329]">
+                    Total Feedback Reports by Region
+                  </h3>
+                  <p className="text-xs text-[#5A604D]">
+                    Taller bars show regions receiving more customer and staff reports.
+                  </p>
+                </div>
+                {selectedRegion !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectRegion('all')}
+                    className="text-xs font-semibold text-[#343D25] hover:text-[#20251C] cursor-pointer"
+                  >
+                    Show All Regions
+                  </button>
+                )}
               </div>
-            ) : (
-              <span className="text-[#5A604D]">
-                Hover over any box to see details for that region.
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={onNavigateToEmerging}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#343D25] hover:text-[#20251C] transition-colors whitespace-nowrap"
-            >
-              <span>See rising problems</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+
+              <div className="h-[190px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={regionCards} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(48,51,41,0.10)" vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fill: '#303329', fontSize: 11, fontWeight: 600 }}
+                      axisLine={{ stroke: '#DCE2C4' }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fill: '#5A604D', fontSize: 11, fontFamily: 'JetBrains Mono' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      formatter={(val) => [`${val} reports`, 'Total Reports']}
+                      contentStyle={{
+                        backgroundColor: '#FAF7EC',
+                        border: '1px solid #DCE2C4',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        color: '#303329',
+                      }}
+                    />
+                    <Bar dataKey="totalReports" radius={[6, 6, 0, 0]} barSize={32}>
+                      {regionCards.map((entry) => (
+                        <Cell
+                          key={entry.id}
+                          fill={
+                            selectedRegion === entry.id
+                              ? '#343D25'
+                              : entry.maxRisk >= 80
+                                ? '#B83B33'
+                                : '#9CA764'
+                          }
+                          className="cursor-pointer"
+                          onClick={() => onSelectRegion(selectedRegion === entry.id ? 'all' : entry.id)}
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Region Spotlight + Simple Visual Flow Diagram */}
+            <div className="lg:col-span-5 bg-[#FAF7EC] border border-[#DCE2C4] rounded-xl p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#343D25]">
+                    {spotlightRegion.maxRisk >= 80 ? (
+                      <ShieldAlert className="w-4 h-4 text-[#B83B33]" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-[#2E6F40]" />
+                    )}
+                    <span>{spotlightRegion.label} Region Focus</span>
+                  </div>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${spotlightRegion.status.badgeClass}`}
+                  >
+                    {spotlightRegion.status.label}
+                  </span>
+                </div>
+
+                <div>
+                  <div className="text-xs text-[#5A604D]">Main Issue to Watch</div>
+                  <div className="text-base font-bold text-[#303329] mt-0.5">
+                    {spotlightRegion.topProblem}
+                  </div>
+                  <p className="text-xs text-[#5A604D] mt-1 leading-relaxed">
+                    Handled by <strong className="text-[#303329]">{spotlightRegion.topDepartment}</strong> across{' '}
+                    <strong className="text-[#303329]">{spotlightRegion.totalReports.toLocaleString('en-IN')}</strong>{' '}
+                    recent reports.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#F1E8C7]/60 border border-[#DCE2C4] flex flex-col items-center gap-1.5">
+                  <RegionalMiniDiagram />
+                  <span className="text-[11px] text-[#5A604D]">
+                    Store feedback is grouped and routed to the right team automatically.
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onNavigateToEmerging}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors cursor-pointer"
+              >
+                <span>See Rising Problems</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       ) : (
@@ -353,7 +452,7 @@ export function RegionalHeatmapMap({
             </div>
           </div>
 
-          {/* Selected Store Telemetry Card */}
+          {/* Selected Store Card */}
           <div className="lg:col-span-5 flex flex-col justify-between bg-[#F1E8C7]/65 border border-[#DCE2C4] rounded-xl p-5">
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -416,14 +515,14 @@ export function RegionalHeatmapMap({
               <button
                 type="button"
                 onClick={() => onSelectRegion(selectedStore.region)}
-                className="text-xs font-medium text-[#5A604D] hover:text-[#303329] transition-colors"
+                className="text-xs font-medium text-[#5A604D] hover:text-[#303329] transition-colors cursor-pointer"
               >
                 Show only {selectedStore.region} region
               </button>
               <button
                 type="button"
                 onClick={onNavigateToEmerging}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
                 <span>View Rising Problems</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
