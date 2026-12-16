@@ -1,12 +1,16 @@
 import {
   AlertOctagon,
   CheckCircle2,
+  Clock,
   Eye,
+  Plus,
+  Search,
   ShieldAlert,
   ShieldCheck,
   UserCheck,
+  Users,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 import {
   ActionItem,
   ActionStatus,
@@ -25,6 +29,44 @@ const OWNER_ROSTER: Record<Department, string[]> = {
   HR: ['Priya Malhotra', 'Arjun Rao'],
 };
 
+const TEAM_DIRECTORY: {
+  department: Department;
+  lead: string;
+  replyTarget: string;
+  handles: string;
+}[] = [
+  {
+    department: 'Store Operations',
+    lead: 'Karthik Subramanian',
+    replyTarget: '4 hrs',
+    handles: 'Freezers, queues, store cleanliness',
+  },
+  {
+    department: 'Supply Chain',
+    lead: 'Siddharth Joshi',
+    replyTarget: '12 hrs',
+    handles: 'Stockouts, deliveries, expired items',
+  },
+  {
+    department: 'Merchandising',
+    lead: 'Meera Kulkarni',
+    replyTarget: '8 hrs',
+    handles: 'Pricing, shelf tags, product labels',
+  },
+  {
+    department: 'Digital',
+    lead: 'Vikramaditya Rao',
+    replyTarget: '4 hrs',
+    handles: 'POS billing, UPI, receipt printers',
+  },
+  {
+    department: 'HR',
+    lead: 'Priya Malhotra',
+    replyTarget: '6 hrs',
+    handles: 'Staff conduct, shift coverage',
+  },
+];
+
 interface ActionCenterPageProps {
   globalRegion: RegionId;
   items: ActionItem[];
@@ -33,6 +75,7 @@ interface ActionCenterPageProps {
   onEscalate: (id: string) => void;
   onMarkReviewed: (id: string) => void;
   onUpdateStatus: (id: string, status: ActionStatus) => void;
+  onCreateTask?: (task: Omit<ActionItem, 'id' | 'createdAt' | 'updatedAt'>) => void;
   onNavigateOverview?: () => void;
 }
 
@@ -64,72 +107,231 @@ export function ActionCenterPage({
   onEscalate,
   onMarkReviewed,
   onUpdateStatus,
+  onCreateTask,
   onNavigateOverview,
 }: ActionCenterPageProps) {
   const [statusFilter, setStatusFilter] = useState<'All' | ActionStatus>('All');
   const [deptFilter, setDeptFilter] = useState<'All' | Department>('All');
   const [severityFilter, setSeverityFilter] = useState<'All' | Severity>('All');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newStoreId, setNewStoreId] = useState('ST-BLR-01');
+  const [newRegion, setNewRegion] = useState<Exclude<RegionId, 'all'>>('south');
+  const [newDepartment, setNewDepartment] = useState<Department>('Store Operations');
+  const [newSeverity, setNewSeverity] = useState<Severity>('High');
+  const [newNextStep, setNewNextStep] = useState('');
 
   const selectedItem = items.find((i) => i.id === selectedId) ?? null;
 
+  const regionItems = useMemo(() => {
+    return items.filter((item) => globalRegion === 'all' || item.region === globalRegion);
+  }, [items, globalRegion]);
+
   const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      if (globalRegion !== 'all' && item.region !== globalRegion) return false;
+    const q = searchQuery.trim().toLowerCase();
+    return regionItems.filter((item) => {
       if (statusFilter !== 'All' && item.status !== statusFilter) return false;
       if (deptFilter !== 'All' && item.department !== deptFilter) return false;
       if (severityFilter !== 'All' && item.severity !== severityFilter) return false;
+      if (
+        q &&
+        !item.issueTitle.toLowerCase().includes(q) &&
+        !item.storeId.toLowerCase().includes(q) &&
+        !item.assignedOwner.toLowerCase().includes(q) &&
+        !item.department.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [items, globalRegion, statusFilter, deptFilter, severityFilter]);
+  }, [regionItems, statusFilter, deptFilter, severityFilter, searchQuery]);
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { All: 0 };
     ALL_STATUSES.forEach((s) => {
       counts[s] = 0;
     });
-    items.forEach((item) => {
-      if (globalRegion !== 'all' && item.region !== globalRegion) return;
+    regionItems.forEach((item) => {
       counts.All += 1;
       counts[item.status] += 1;
     });
     return counts;
-  }, [items, globalRegion]);
+  }, [regionItems]);
+
+  const summary = useMemo(() => {
+    const open = regionItems.filter((i) => i.status !== 'Resolved' && i.status !== 'Rejected');
+    const urgent = open.filter((i) => i.severity === 'Critical' || i.severity === 'High');
+    const unassigned = open.filter((i) => i.assignedOwner === 'Unassigned');
+    const resolved = regionItems.filter((i) => i.status === 'Resolved');
+    const byDept: Record<string, number> = {};
+    open.forEach((i) => {
+      byDept[i.department] = (byDept[i.department] ?? 0) + 1;
+    });
+    return {
+      openCount: open.length,
+      urgentCount: urgent.length,
+      unassignedCount: unassigned.length,
+      resolvedCount: resolved.length,
+      byDept,
+    };
+  }, [regionItems]);
+
+  const handleCreateSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!onCreateTask || !newTitle.trim()) return;
+    const defaultOwner = OWNER_ROSTER[newDepartment]?.[0] ?? 'Unassigned';
+    onCreateTask({
+      issueTitle: newTitle.trim(),
+      description: `Created in Take Action for ${newStoreId}.`,
+      storeId: newStoreId.trim() || 'ST-BLR-01',
+      storeName: `Store ${newStoreId.trim() || 'ST-BLR-01'}`,
+      region: newRegion,
+      severity: newSeverity,
+      department: newDepartment,
+      assignedOwner: defaultOwner,
+      escalationStatus:
+        newSeverity === 'Critical' || newSeverity === 'High' ? 'Escalated' : 'Standard Queue',
+      status: 'New',
+      confidence: 100,
+      verified: true,
+      policyFlag: null,
+      evidenceCount: 1,
+      evidenceSummary: [`Manager task created for ${newStoreId}: "${newTitle.trim()}"`],
+      recommendedAction:
+        newNextStep.trim() || `Review and fix with the ${newDepartment} team within target reply time.`,
+    });
+    setNewTitle('');
+    setNewNextStep('');
+    setCreateOpen(false);
+  };
 
   return (
     <div className="space-y-6">
-      {/* Simple Routing Rules */}
-      <section className="surface-panel rounded-xl p-5 grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="flex items-start gap-3">
-          <ShieldAlert className="w-4 h-4 text-[#B83B33] shrink-0 mt-0.5" />
-          <div>
-            <div className="text-xs font-semibold text-[#303329]">Safety &amp; Hygiene Always Urgent</div>
-            <p className="text-xs text-[#5A604D] mt-1 leading-relaxed">
-              Safety, allergy, hygiene, and staff misconduct reports are always marked High or Critical, even from a single report.
-            </p>
+      {/* 1. Live Action Summary Strip */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter('All');
+            setSeverityFilter('All');
+          }}
+          className="surface-panel rounded-xl p-4 text-left hover:border-[#9CA764] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-[#5A604D]">
+            <span>Open Tasks</span>
+            <Clock className="w-4 h-4 text-[#343D25]" />
           </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-[#303329] mt-2">
+            {summary.openCount}
+          </div>
+          <div className="text-[11px] text-[#5A604D] mt-1">Waiting to be finished</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter('All');
+            setSeverityFilter(severityFilter === 'High' ? 'All' : 'High');
+          }}
+          className="surface-panel rounded-xl p-4 text-left hover:border-[#9CA764] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-[#5A604D]">
+            <span>Urgent Tasks</span>
+            <ShieldAlert className="w-4 h-4 text-[#B83B33]" />
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-[#B83B33] mt-2">
+            {summary.urgentCount}
+          </div>
+          <div className="text-[11px] text-[#5A604D] mt-1">Critical or High priority</div>
+        </button>
+
+        <div className="surface-panel rounded-xl p-4">
+          <div className="flex items-center justify-between text-xs text-[#5A604D]">
+            <span>Needs an Owner</span>
+            <Users className="w-4 h-4 text-[#B86A1B]" />
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-[#B86A1B] mt-2">
+            {summary.unassignedCount}
+          </div>
+          <div className="text-[11px] text-[#5A604D] mt-1">Not assigned to anyone yet</div>
         </div>
-        <div className="flex items-start gap-3 lg:border-l lg:border-[#DCE2C4] lg:pl-5">
-          <AlertOctagon className="w-4 h-4 text-[#343D25] shrink-0 mt-0.5" />
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'Resolved' ? 'All' : 'Resolved')}
+          className="surface-panel rounded-xl p-4 text-left hover:border-[#9CA764] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-[#5A604D]">
+            <span>Fixed Tasks</span>
+            <CheckCircle2 className="w-4 h-4 text-[#2E6F40]" />
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-[#2E6F40] mt-2">
+            {summary.resolvedCount}
+          </div>
+          <div className="text-[11px] text-[#5A604D] mt-1">Marked as resolved</div>
+        </button>
+      </section>
+
+      {/* 2. Store Teams & Target Reply Times (Click to filter) */}
+      <section className="surface-panel rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-semibold text-[#303329]">Smart Priority Order</div>
-            <p className="text-xs text-[#5A604D] mt-1 leading-relaxed">
-              Other store issues are sorted by severity and how often they happen, so the most urgent fixes appear at the top.
+            <h2 className="text-sm font-semibold text-[#303329]">Store Teams &amp; Reply Times</h2>
+            <p className="text-xs text-[#5A604D]">
+              Click any team to filter tasks, or see who handles each type of store problem.
             </p>
           </div>
+          {onCreateTask && (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>Add Store Task</span>
+            </button>
+          )}
         </div>
-        <div className="flex items-start gap-3 lg:border-l lg:border-[#DCE2C4] lg:pl-5">
-          <ShieldCheck className="w-4 h-4 text-[#2E6F40] shrink-0 mt-0.5" />
-          <div>
-            <div className="text-xs font-semibold text-[#303329]">Double-Check Single Messages</div>
-            <p className="text-xs text-[#5A604D] mt-1 leading-relaxed">
-              Unverified single customer posts are reviewed by a manager before being escalated further.
-            </p>
-          </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {TEAM_DIRECTORY.map((team) => {
+            const isSelected = deptFilter === team.department;
+            const openForTeam = summary.byDept[team.department] ?? 0;
+            return (
+              <button
+                key={team.department}
+                type="button"
+                onClick={() => setDeptFilter(isSelected ? 'All' : team.department)}
+                className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
+                  isSelected
+                    ? 'bg-[#DCE2C4]/70 border-[#343D25]'
+                    : 'bg-[#F1E8C7]/55 border-[#DCE2C4] hover:border-[#9CA764]'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-bold text-[#303329]">{team.department}</span>
+                    <span className="text-[10px] font-mono font-semibold text-[#343D25] bg-[#FAF7EC] border border-[#DCE2C4] px-1.5 py-0.5 rounded">
+                      {team.replyTarget}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#5A604D] mt-1 leading-snug">{team.handles}</p>
+                </div>
+                <div className="pt-2 border-t border-[#DCE2C4] flex items-center justify-between text-[11px]">
+                  <span className="text-[#5A604D] truncate">{team.lead}</span>
+                  <span className="font-mono font-semibold text-[#303329] shrink-0">
+                    {openForTeam} open
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </section>
 
-      {/* Status Pipeline Tabs & Department/Severity Filters */}
+      {/* 3. Status Pipeline Tabs, Search & Filters */}
       <section className="surface-panel rounded-xl p-4 space-y-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {(['All', ...ALL_STATUSES] as ('All' | ActionStatus)[]).map((st) => {
@@ -139,7 +341,7 @@ export function ActionCenterPage({
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-[#343D25] text-[#FAF7EC] font-semibold shadow-xs'
                     : 'bg-[#F1E8C7]/60 text-[#5A604D] hover:text-[#303329] hover:bg-[#DCE2C4]/70'
@@ -155,7 +357,18 @@ export function ActionCenterPage({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#DCE2C4]">
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-[#5A604D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search task, store ID, or owner..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs text-[#303329] placeholder:text-[#5A604D]/65 bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+              />
+            </div>
+
             <select
               aria-label="Filter by owning function"
               value={deptFilter}
@@ -184,7 +397,7 @@ export function ActionCenterPage({
           </div>
 
           <div className="text-xs text-[#5A604D] font-mono tabular-nums">
-            Showing {filteredItems.length} tasks to review
+            Showing {filteredItems.length} task{filteredItems.length === 1 ? '' : 's'}
           </div>
         </div>
       </section>
@@ -200,34 +413,47 @@ export function ActionCenterPage({
         ) : filteredItems.length === 0 ? (
           <div className="surface-panel rounded-xl py-16 text-center px-6 space-y-3">
             <p className="text-sm font-medium text-[#303329]">
-              {items.length === 0 ? 'No action items in your workspace yet.' : 'No tasks match the active filters.'}
+              {items.length === 0 ? 'No tasks in your queue yet.' : 'No tasks match your filters.'}
             </p>
-            <p className="text-xs text-[#5A604D]">
+            <p className="text-xs text-[#5A604D] max-w-md mx-auto">
               {items.length === 0
-                ? 'Analyze actionable or urgent feedback on Overview to automatically create tasks saved in Supabase.'
-                : 'Clear your filters to inspect your other saved tasks.'}
+                ? 'Add a task directly here for any store issue, or analyse customer feedback to create tasks automatically.'
+                : 'Clear your search or filters to see your other tasks.'}
             </p>
-            {items.length === 0 && onNavigateOverview ? (
-              <button
-                type="button"
-                onClick={onNavigateOverview}
-                className="px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg"
-              >
-                Submit Feedback on Overview
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setStatusFilter('All');
-                  setDeptFilter('All');
-                  setSeverityFilter('All');
-                }}
-                className="px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg"
-              >
-                Clear Filters
-              </button>
-            )}
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              {items.length === 0 && onCreateTask && (
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Store Task</span>
+                </button>
+              )}
+              {items.length === 0 && onNavigateOverview ? (
+                <button
+                  type="button"
+                  onClick={onNavigateOverview}
+                  className="px-4 py-2 text-xs font-medium text-[#303329] bg-[#F1E8C7] hover:bg-[#DCE2C4] border border-[#DCE2C4] rounded-lg cursor-pointer"
+                >
+                  Go to Overview
+                </button>
+              ) : items.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter('All');
+                    setDeptFilter('All');
+                    setSeverityFilter('All');
+                    setSearchQuery('');
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg cursor-pointer"
+                >
+                  Clear Filters
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -369,6 +595,154 @@ export function ActionCenterPage({
           </div>
         )}
       </section>
+
+      {/* Compact Routing Rules Footer */}
+      <section className="surface-panel rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div className="flex items-start gap-2.5">
+          <ShieldAlert className="w-4 h-4 text-[#B83B33] shrink-0 mt-0.5" />
+          <div>
+            <div className="font-semibold text-[#303329]">Safety Always Urgent</div>
+            <p className="text-[#5A604D] mt-0.5">Safety, hygiene, and staff conduct issues are marked urgent right away.</p>
+          </div>
+        </div>
+        <div className="flex items-start gap-2.5 md:border-l md:border-[#DCE2C4] md:pl-4">
+          <AlertOctagon className="w-4 h-4 text-[#343D25] shrink-0 mt-0.5" />
+          <div>
+            <div className="font-semibold text-[#303329]">Most Urgent First</div>
+            <p className="text-[#5A604D] mt-0.5">Tasks are ordered by severity and how often the problem happens.</p>
+          </div>
+        </div>
+        <div className="flex items-start gap-2.5 md:border-l md:border-[#DCE2C4] md:pl-4">
+          <ShieldCheck className="w-4 h-4 text-[#2E6F40] shrink-0 mt-0.5" />
+          <div>
+            <div className="font-semibold text-[#303329]">Manager Check</div>
+            <p className="text-[#5A604D] mt-0.5">Single unconfirmed posts can be reviewed before escalating further.</p>
+          </div>
+        </div>
+      </section>
+
+      {/* Add Store Task Drawer */}
+      <SlideOverDrawer
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Add Store Task"
+        subtitle="Create a new task and assign it to a store team"
+      >
+        <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
+          <div>
+            <label htmlFor="new-task-title" className="block font-semibold text-[#303329] mb-1">
+              What needs to be fixed?
+            </label>
+            <input
+              id="new-task-title"
+              type="text"
+              required
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="e.g., Restock milk in dairy aisle or fix counter 2 printer"
+              className="w-full px-3 py-2 text-sm text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="new-task-store" className="block font-semibold text-[#303329] mb-1">
+                Store ID
+              </label>
+              <input
+                id="new-task-store"
+                type="text"
+                value={newStoreId}
+                onChange={(e) => setNewStoreId(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-task-region" className="block font-semibold text-[#303329] mb-1">
+                Region
+              </label>
+              <select
+                id="new-task-region"
+                value={newRegion}
+                onChange={(e) => setNewRegion(e.target.value as Exclude<RegionId, 'all'>)}
+                className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+              >
+                <option value="south">South</option>
+                <option value="west">West</option>
+                <option value="north">North</option>
+                <option value="east">East</option>
+                <option value="central">Central</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="new-task-dept" className="block font-semibold text-[#303329] mb-1">
+                Responsible Team
+              </label>
+              <select
+                id="new-task-dept"
+                value={newDepartment}
+                onChange={(e) => setNewDepartment(e.target.value as Department)}
+                className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+              >
+                {TEAM_DIRECTORY.map((t) => (
+                  <option key={t.department} value={t.department}>
+                    {t.department}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="new-task-sev" className="block font-semibold text-[#303329] mb-1">
+                Severity
+              </label>
+              <select
+                id="new-task-sev"
+                value={newSeverity}
+                onChange={(e) => setNewSeverity(e.target.value as Severity)}
+                className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+              >
+                <option value="Critical">Critical</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="new-task-step" className="block font-semibold text-[#303329] mb-1">
+              Suggested Next Step (Optional)
+            </label>
+            <textarea
+              id="new-task-step"
+              rows={2}
+              value={newNextStep}
+              onChange={(e) => setNewNextStep(e.target.value)}
+              placeholder="e.g., Check chiller temperature and move stock if needed."
+              className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+            />
+          </div>
+
+          <div className="pt-2 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-[#5A604D] hover:text-[#303329]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg cursor-pointer"
+            >
+              Create Task
+            </button>
+          </div>
+        </form>
+      </SlideOverDrawer>
 
       {/* Evidence & Workflow Control Drawer */}
       <SlideOverDrawer

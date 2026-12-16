@@ -507,6 +507,18 @@ export default function App() {
     }
   };
 
+  const handleCreateTask = (task: Omit<ActionItem, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const now = new Date().toISOString().replace('T', ' ').slice(0, 16);
+    const created: ActionItem = {
+      ...task,
+      id: `TASK-${Date.now()}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setExtraActions((prev) => [created, ...prev]);
+    showToast(`Added "${task.issueTitle}" for ${task.department}.`);
+  };
+
   const handleUpdateStatus = (id: string, status: ActionStatus) => {
     setLocalActionOverrides((prev) => ({
       ...prev,
@@ -628,6 +640,7 @@ export default function App() {
               onEscalate={handleEscalateAction}
               onMarkReviewed={handleMarkReviewed}
               onUpdateStatus={handleUpdateStatus}
+              onCreateTask={handleCreateTask}
               onNavigateOverview={() => setActivePage('overview')}
             />
           )}
