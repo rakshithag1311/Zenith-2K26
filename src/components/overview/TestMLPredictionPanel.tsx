@@ -86,28 +86,32 @@ function getSentimentSummary(res: LivePredictResponse): {
 
 function getFriendlyCategory(res: LivePredictResponse): string {
   const id = res.issue_type_id.toUpperCase();
-  if (id.startsWith('IS')) return 'Store Operations & Shelves';
-  if (id.startsWith('SQ')) return 'Service & Checkout Speed';
-  if (id.startsWith('PS')) return 'Product Quality & Safety';
-  if (id.startsWith('DG')) return 'Payments & Digital Systems';
-  if (id.startsWith('SC')) return 'Stock & Supply Chain';
-  if (id.startsWith('PR')) return 'Pricing & Promotions';
-  if (id.startsWith('ST')) return 'Staff & Workplace';
+  if (id === 'UNCERTAIN') return 'Needs Manual Review';
   if (id === 'NI01') return 'Customer Compliment';
-  return 'General Feedback';
+  if (id.startsWith('NI')) return 'General Comment / Non-Issue';
+  const num = Number.parseInt(id.replace('IT', ''), 10);
+  if (Number.isFinite(num)) {
+    if (num >= 1 && num <= 5) return 'Service & Staffing';
+    if (num >= 6 && num <= 13) return 'Store Operations & Equipment';
+    if (num >= 14 && num <= 18) return 'Stock, Freshness & Safety';
+    if (num >= 19 && num <= 22) return 'Pricing & Product Range';
+    if (num >= 23 && num <= 25) return 'Delivery & Orders';
+    if (num >= 26 && num <= 30) return 'Payments, App & Billing';
+  }
+  return res.department ?? res.owner_function ?? 'Store Feedback';
 }
 
 function getRecommendedAction(res: LivePredictResponse): string {
   const dept = res.department ?? res.owner_function;
-  if (res.is_low_confidence) {
+  const sev = res.severity.toLowerCase();
+  if (res.is_low_confidence || res.issue_type_id === 'UNCERTAIN') {
     return 'Review this message manually before creating a store task.';
   }
-  if (res.actionable === 0) {
+  if (res.actionable === 0 && sev !== 'high' && sev !== 'critical') {
     return 'No store fix required — logged for trend tracking.';
   }
-  const sev = res.severity.toLowerCase();
   if (sev === 'critical' || sev === 'high') {
-    return `Escalate immediately to ${dept} and assign a store owner in Take Action.`;
+    return `Escalate immediately to ${dept} and assign a staff member in Take Action.`;
   }
   return `Assign to ${dept} to investigate and resolve during the next shift check.`;
 }

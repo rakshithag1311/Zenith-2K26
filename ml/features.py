@@ -72,6 +72,37 @@ def build_taxonomy_maps(taxonomy_df: pd.DataFrame) -> tuple[Dict[str, str], Dict
     return floor_map, actionable_cat_map
 
 
+_TYPO_AND_SYNONYM_MAP: tuple[tuple[str, str], ...] = (
+    (r"\bmilkk\b", "milk"),
+    (r"\bstcok\b|\bstck\b", "stock"),
+    (r"\bpaymnt\b|\bpaymet\b", "payment"),
+    (r"\bfaild\b", "failed"),
+    (r"\brecipt\b|\breciept\b", "receipt"),
+    (r"\bprintr\b", "printer"),
+    (r"\bjamd\b|\bjammd\b", "jammed"),
+    (r"\bfreezr\b|\bfrezer\b", "freezer"),
+    (r"\bchillr\b", "chiller"),
+    (r"\bwashrom\b", "washroom"),
+    (r"\bstationary\b", "stationery"),
+    (r"\bair\s+conditioner\b|\ba/c\b", "ac air conditioner"),
+    (r"\bpayment\s+machine\b|\bcard\s+machine\b|\bcard\s+reader\b", "card machine pos payment"),
+    (r"\bfreezer\b", "freezer chiller"),
+    (r"\bwaiting\s+too\s+long\b|\blong\s+wait\b", "waiting too long queue"),
+    (r"\barrived\s+.*?\blate\b|\bhours\s+late\b", "late delayed delivery"),
+)
+
+
+def normalize_retail_text(text: str) -> str:
+    """Normalize whitespace, common retail typos, and everyday paraphrases."""
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not cleaned:
+        return ""
+    out = cleaned
+    for pattern, repl in _TYPO_AND_SYNONYM_MAP:
+        out = re.sub(pattern, repl, out, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", out).strip()
+
+
 def prepare_feature_frame(
     feedback_df: pd.DataFrame,
     store_master: pd.DataFrame | None = None,
@@ -83,8 +114,7 @@ def prepare_feature_frame(
         feedback_df["text"]
         .fillna("")
         .astype(str)
-        .str.replace(r"\s+", " ", regex=True)
-        .str.strip()
+        .map(normalize_retail_text)
     )
     df["clean_text"] = clean_text
     df["channel"] = feedback_df["channel"].fillna("unknown").astype(str).str.strip()

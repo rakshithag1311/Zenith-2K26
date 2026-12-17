@@ -61,13 +61,20 @@ def recover_store_ids(
     resolved = raw_stores.copy()
     missing_mask = resolved == ""
     if missing_mask.any():
+        import re
+
+        store_id_re = re.compile(r"\b(ST-[A-Z0-9-]{3,12}|[A-Z]{3}-\d{2,3})\b", re.IGNORECASE)
         recovered_vals = []
         for txt in texts_lower[missing_mask]:
             found = ""
-            for sid, loc in ordered_localities:
-                if loc and loc in txt:
-                    found = sid
-                    break
+            m = store_id_re.search(txt)
+            if m:
+                found = m.group(1).upper()
+            if not found:
+                for sid, loc in ordered_localities:
+                    if loc and loc in txt:
+                        found = sid
+                        break
             recovered_vals.append(found)
         resolved.loc[missing_mask] = recovered_vals
     return resolved

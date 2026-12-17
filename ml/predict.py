@@ -17,6 +17,7 @@ from ml.features import (
     add_issue_context_features,
     apply_actionable_guardrail,
     apply_severity_floor,
+    build_taxonomy_maps,
     prepare_feature_frame,
 )
 
@@ -104,20 +105,27 @@ def predict_single_with_confidence(
     top_idx = int(np.argmax(scores))
     top_score = float(scores[top_idx])
 
+    norm_text = str(X_base["clean_text"].iloc[0]) if "clean_text" in X_base.columns and not X_base.empty else ""
+    matched_content = _count_matched_content_words(issue_model, norm_text)
+
     if calibrator is not None:
         X_mat = issue_model.named_steps["prep"].transform(X_base)
         probs = calibrator.predict_proba(X_mat)[0]
         cal_classes = list(calibrator.classes_)
         cal_idx = cal_classes.index(best_issue_id) if best_issue_id in cal_classes else int(np.argmax(probs))
-        raw_conf = float(probs[cal_idx])
+        cal_conf = float(probs[cal_idx])
     else:
-        raw_conf = float(1.0 / (1.0 + np.exp(-2.0 * top_score)))
+        cal_conf = float(1.0 / (1.0 + np.exp(-2.0 * top_score)))
+
+    margin_conf = float(1.0 / (1.0 + np.exp(-2.0 * top_score)))
+    if matched_content >= 2 and top_score > -0.25:
+        raw_conf = max(cal_conf, 0.5 * cal_conf + 0.5 * margin_conf)
+    else:
+        raw_conf = cal_conf
 
     if top_score < 0.0:
         raw_conf *= float(np.exp(1.5 * top_score))
 
-    raw_text = str(fb_row["text"].iloc[0]) if "text" in fb_row.columns and not fb_row.empty else ""
-    matched_content = _count_matched_content_words(issue_model, raw_text)
     if matched_content == 0:
         raw_conf = min(raw_conf, 0.25)
 
@@ -141,11 +149,18 @@ def predict_single_with_confidence(
     pred_act_raw = act_model.predict(X_sec)
     pred_act = apply_actionable_guardrail(pred_act_raw, pred_issue)
 
+    _, actionable_cat_map = build_taxonomy_maps(taxonomy_df)
+    is_cat_actionable = actionable_cat_map.get(best_issue_id.upper(), 0) == 1
+    sev_str = str(pred_sev[0]).lower()
+    final_act = int(pred_act[0])
+    if is_cat_actionable and (sev_str in {"medium", "high", "critical"} or confidence >= 0.50):
+        final_act = 1
+
     return {
         "issue_type_id": best_issue_id,
         "suggested_issue_type_id": best_issue_id,
-        "severity": str(pred_sev[0]),
-        "actionable": int(pred_act[0]),
+        "severity": sev_str,
+        "actionable": final_act,
         "confidence": confidence,
         "is_low_confidence": False,
     }
