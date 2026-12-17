@@ -65,7 +65,6 @@ type UnauthRoute =
   | 'portal'
   | 'customer-feedback'
   | 'employee-login'
-  | 'manager-login'
   | 'login'
   | 'signup';
 
@@ -280,7 +279,6 @@ export default function App() {
       portal: '/portal',
       'customer-feedback': '/customer-feedback',
       'employee-login': '/login',
-      'manager-login': '/login',
       login: '/login',
       signup: '/signup',
     };
@@ -351,7 +349,6 @@ export default function App() {
         <EntryPortalPage
           onSelectCustomer={() => navigateUnauth('customer-feedback')}
           onSelectEmployee={() => navigateUnauth('employee-login')}
-          onSelectManager={() => navigateUnauth('manager-login')}
           onBackToLanding={navigateToLanding}
         />
       );
@@ -362,13 +359,7 @@ export default function App() {
     return (
       <LoginPage
         initialMode={unauthRoute === 'signup' ? 'signup' : 'login'}
-        portalRole={
-          unauthRoute === 'employee-login'
-            ? 'employee'
-            : unauthRoute === 'manager-login'
-              ? 'manager'
-              : undefined
-        }
+        portalRole={unauthRoute === 'employee-login' ? 'employee' : undefined}
         onBackToLanding={() => navigateUnauth('portal')}
       />
     );

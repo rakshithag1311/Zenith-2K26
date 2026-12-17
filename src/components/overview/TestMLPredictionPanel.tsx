@@ -157,7 +157,7 @@ export function TestMLPredictionPanel({
 }: TestMLPredictionPanelProps) {
   const isEmployeeMode = mode === 'employee';
   const isCustomerMode = mode === 'customer';
-  const isCustomerUser = userRole === 'customer' || isCustomerMode;
+  const isCustomerUser = !isEmployeeMode && (userRole === 'customer' || isCustomerMode);
   const [text, setText] = useState('');
   const [channel, setChannel] = useState(isEmployeeMode ? 'staff_shift_note' : isCustomerMode ? 'in_app' : 'online_review');
   const [storeId, setStoreId] = useState('');
@@ -532,40 +532,18 @@ export function TestMLPredictionPanel({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {/* 1. Identified Problem */}
-            <div className="bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl p-3.5 space-y-1">
-              <div className="text-[11px] font-medium text-[#5A604D] flex items-center gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 text-[#343D25]" />
-                <span>Identified Problem</span>
-              </div>
-              <div className="text-sm font-bold text-[#303329]">{result.issue_name}</div>
-            </div>
-
-            {/* 2. Problem Category */}
+            {/* 1. Predicted Issue Category */}
             <div className="bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl p-3.5 space-y-1">
               <div className="text-[11px] font-medium text-[#5A604D] flex items-center gap-1.5">
                 <Tag className="w-3.5 h-3.5 text-[#343D25]" />
-                <span>Problem Category</span>
+                <span>Predicted Issue Category</span>
               </div>
-              <div className="text-sm font-semibold text-[#303329]">
-                {getFriendlyCategory(result)}
-              </div>
-            </div>
-
-            {/* 3. Sentiment */}
-            <div className="bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl p-3.5 space-y-1.5">
-              <div className="text-[11px] font-medium text-[#5A604D] flex items-center gap-1.5">
-                <Smile className="w-3.5 h-3.5 text-[#343D25]" />
-                <span>Sentiment</span>
-              </div>
-              <div>
-                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${sentiment.toneClass}`}>
-                  {sentiment.label}
-                </span>
+              <div className="text-sm font-bold text-[#303329]">
+                {result.issue_type_id ? `${result.issue_type_id}: ${result.issue_name}` : result.issue_name}
               </div>
             </div>
 
-            {/* 4. Severity */}
+            {/* 2. Severity */}
             <div className="bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl p-3.5 space-y-1.5">
               <div className="text-[11px] font-medium text-[#5A604D] flex items-center gap-1.5">
                 <ShieldAlert className="w-3.5 h-3.5 text-[#343D25]" />
@@ -581,14 +559,44 @@ export function TestMLPredictionPanel({
               </div>
             </div>
 
-            {/* 5. Suggested Department */}
+            {/* 3. Priority */}
+            <div className="bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl p-3.5 space-y-1">
+              <div className="text-[11px] font-medium text-[#5A604D] flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 text-[#343D25]" />
+                <span>Priority</span>
+              </div>
+              <div className="text-sm font-semibold text-[#303329]">
+                {result.escalation_rule || 'Standard Queue'}
+              </div>
+            </div>
+
+            {/* 4. Responsible Department */}
             <div className="bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl p-3.5 space-y-1">
               <div className="text-[11px] font-medium text-[#5A604D] flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-[#343D25]" />
-                <span>Suggested Department</span>
+                <span>Responsible Department</span>
               </div>
               <div className="text-sm font-bold text-[#343D25]">
                 {result.department ?? result.owner_function}
+              </div>
+            </div>
+
+            {/* 5. Actionability */}
+            <div className="bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl p-3.5 space-y-1.5">
+              <div className="text-[11px] font-medium text-[#5A604D] flex items-center gap-1.5">
+                <Smile className="w-3.5 h-3.5 text-[#343D25]" />
+                <span>Actionability</span>
+              </div>
+              <div>
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                    result.actionable === 1
+                      ? 'text-[#2E6F40] bg-[#2E6F40]/12 border-[#2E6F40]/25'
+                      : 'text-[#5A604D] bg-[#DCE2C4]/60 border-[#DCE2C4]'
+                  }`}
+                >
+                  {result.actionable === 1 ? 'Actionable · Routed' : 'Not Actionable'}
+                </span>
               </div>
             </div>
 

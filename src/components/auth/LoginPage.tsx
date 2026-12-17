@@ -22,7 +22,7 @@ type AuthMode = 'login' | 'signup' | 'forgot';
 
 interface LoginPageProps {
   initialMode?: 'login' | 'signup';
-  portalRole?: 'employee' | 'manager';
+  portalRole?: 'employee';
   onBackToLanding?: () => void;
 }
 
@@ -196,7 +196,7 @@ export function LoginPage({ initialMode = 'login', portalRole, onBackToLanding }
               <span>
                 {portalRole === 'employee'
                   ? 'Employee Portal · Store Staff Login'
-                  : 'Manager Portal · Retail Intelligence Login'}
+                  : 'Employee Portal'}
               </span>
             </div>
           )}
