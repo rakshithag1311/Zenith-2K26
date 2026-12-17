@@ -77,54 +77,102 @@ export function IssueExplorerPage({
   onRouteIssueToAction,
   onNavigateOverview,
 }: IssueExplorerPageProps) {
-  const { feedbackEntries, bundleLoading } = useUserDashboard();
+  const { feedbackEntries, actionItems, bundleLoading } = useUserDashboard();
   const [department, setDepartment] = useState<'All' | Department>('All');
+  const [storeFilter, setStoreFilter] = useState<string>('All');
+  const [localDateFilter, setLocalDateFilter] = useState<'all' | '7d' | '30d'>('all');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortField>('reports');
   const [sortAsc, setSortAsc] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<IssueCategory | null>(null);
+  const [expandedFeedbackId, setExpandedFeedbackId] = useState<string | null>(null);
   const [showTaxonomy, setShowTaxonomy] = useState(false);
   const [taxonomyItems, setTaxonomyItems] = useState<TaxonomyItem[]>([]);
 
   useEffect(() => {
-    if (!showTaxonomy || taxonomyItems.length > 0) return;
     fetchIssueTaxonomy().then(setTaxonomyItems);
-  }, [showTaxonomy, taxonomyItems.length]);
+  }, []);
 
-  // Build real problem categories directly from filtered Supabase feedbackEntries
-  const issueCategories = useMemo<IssueCategory[]>(() => {
-    const days = DATE_RANGE_DAYS[dateRange] ?? 7;
+  const taxByCode = useMemo(() => {
+    const map = new Map<string, TaxonomyItem>();
+    taxonomyItems.forEach((t) => map.set(t.issueTypeId.toUpperCase(), t));
+    return map;
+  }, [taxonomyItems]);
+
+  const storeOptions = useMemo(() => {
+    const set = new Set<string>();
+    feedbackEntries.forEach((e) => {
+      if (e.storeId && e.storeId !== 'UNASSIGNED') set.add(e.storeId);
+    });
+    return ['All', ...Array.from(set).sort()];
+  }, [feedbackEntries]);
+
+  const parseEntryMs = (timestamp: string, date: string): number => {
+    const raw = (timestamp || date || '').trim();
+    if (!raw) return NaN;
+    const iso = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    const ms = Date.parse(iso);
+    return Number.isNaN(ms) ? Date.parse(date) : ms;
+  };
+
+  // Separate Uncertain / Manual-Review records & Non-Issue records instead of silently discarding them
+  const { issueCategories, uncertainEntries, nonIssueCount } = useMemo(() => {
+    const days = localDateFilter === '7d' ? 7 : localDateFilter === '30d' ? 30 : DATE_RANGE_DAYS[dateRange] ?? 7;
     const nowMs = Date.now();
     const dayMs = 86_400_000;
     const cutoffMs = nowMs - days * dayMs;
     const prevCutoffMs = nowMs - days * 2 * dayMs;
 
-    const regionScoped = feedbackEntries.filter((e) => {
+    const regionStoreScoped = feedbackEntries.filter((e) => {
       if (globalRegion !== 'all' && e.region !== globalRegion) return false;
+      if (storeFilter !== 'All' && e.storeId !== storeFilter) return false;
       const cat = e.issueCategory.toUpperCase();
-      if (cat.startsWith('NI01') || cat.startsWith('NI02') || cat.startsWith('NI03')) return false;
-      if (cat.startsWith('UNCERTAIN') || cat.startsWith('MANUAL:') || e.originalText.startsWith('[Manual Task]')) {
-        return false;
-      }
+      if (cat.startsWith('MANUAL:') || e.originalText.startsWith('[Manual Task]')) return false;
       return true;
     });
 
-    const curScoped = regionScoped.filter((e) => {
-      const ts = Date.parse(e.timestamp.replace(' ', 'T') + 'Z');
-      return Number.isNaN(ts) || ts >= cutoffMs;
+    const timeScoped =
+      localDateFilter === 'all'
+        ? regionStoreScoped
+        : regionStoreScoped.filter((e) => {
+            const ts = parseEntryMs(e.timestamp, e.date);
+            return Number.isNaN(ts) || ts >= cutoffMs;
+          });
+
+    const uncertain = timeScoped.filter((e) => {
+      const cat = e.issueCategory.toUpperCase();
+      return cat.startsWith('UNCERTAIN') || cat === 'UNCLASSIFIED';
     });
 
-    const byCat = new Map<string, typeof curScoped>();
-    for (const entry of curScoped) {
+    const nonIssues = timeScoped.filter((e) => {
+      const cat = e.issueCategory.toUpperCase();
+      return cat.startsWith('NI01') || cat.startsWith('NI02') || cat.startsWith('NI03');
+    });
+
+    const validIssues = timeScoped.filter((e) => {
+      const cat = e.issueCategory.toUpperCase();
+      return (
+        !cat.startsWith('NI01') &&
+        !cat.startsWith('NI02') &&
+        !cat.startsWith('NI03') &&
+        !cat.startsWith('UNCERTAIN') &&
+        cat !== 'UNCLASSIFIED'
+      );
+    });
+
+    const byCat = new Map<string, typeof validIssues>();
+    for (const entry of validIssues) {
       const list = byCat.get(entry.issueCategory) ?? [];
       list.push(entry);
       byCat.set(entry.issueCategory, list);
     }
 
-    return Array.from(byCat.entries()).map(([issueLabel, rows]) => {
+    const categories: IssueCategory[] = Array.from(byCat.entries()).map(([issueLabel, rows]) => {
       const colonIdx = issueLabel.indexOf(':');
       const issueCode = colonIdx >= 0 ? issueLabel.slice(0, colonIdx).trim() : issueLabel;
-      const issueName = colonIdx >= 0 ? issueLabel.slice(colonIdx + 1).trim() : issueLabel;
+      const taxMatch = taxByCode.get(issueCode.toUpperCase());
+      const issueName = taxMatch?.name ?? (colonIdx >= 0 ? issueLabel.slice(colonIdx + 1).trim() : issueLabel);
+      const dept = taxMatch?.department ?? rows[0].department;
       const maxSev = rows.reduce<Severity>(
         (best, r) => (SEVERITY_RANK[r.severity] > SEVERITY_RANK[best] ? r.severity : best),
         'Low'
@@ -140,9 +188,9 @@ export function IssueExplorerPage({
       const nonActCount = rows.length - actCount;
       const actPct = Math.round((actCount / rows.length) * 100);
 
-      const prevRows = regionScoped.filter((e) => {
+      const prevRows = regionStoreScoped.filter((e) => {
         if (e.issueCategory !== issueLabel) return false;
-        const ts = Date.parse(e.timestamp.replace(' ', 'T') + 'Z');
+        const ts = parseEntryMs(e.timestamp, e.date);
         return !Number.isNaN(ts) && ts >= prevCutoffMs && ts < cutoffMs;
       });
       const trendPct =
@@ -151,9 +199,9 @@ export function IssueExplorerPage({
       const sparkline = [3, 2, 1, 0].map((wBack) => {
         const wEnd = nowMs - wBack * 7 * dayMs;
         const wStart = wEnd - 7 * dayMs;
-        return regionScoped.filter((e) => {
+        return regionStoreScoped.filter((e) => {
           if (e.issueCategory !== issueLabel) return false;
-          const ts = Date.parse(e.timestamp.replace(' ', 'T') + 'Z');
+          const ts = parseEntryMs(e.timestamp, e.date);
           return !Number.isNaN(ts) && ts >= wStart && ts < wEnd;
         }).length;
       });
@@ -161,7 +209,7 @@ export function IssueExplorerPage({
       return {
         id: issueCode,
         name: issueName || issueLabel,
-        department: rows[0].department,
+        department: dept,
         reports: rows.length,
         previousReports: prevRows.length,
         affectedStores: storesSet.length,
@@ -169,9 +217,9 @@ export function IssueExplorerPage({
         actionabilityPct: actPct,
         weeklyTrendPct: trendPct,
         sparkline,
-        description: issueLabel,
+        description: taxMatch?.description ?? issueLabel,
         sampleStoreIds: storesSet.slice(0, 6),
-        evidenceQuotes: rows.slice(0, 5).map((r) => ({
+        evidenceQuotes: rows.map((r) => ({
           storeId: r.storeId,
           channel: r.channel,
           quote: r.originalText,
@@ -183,7 +231,29 @@ export function IssueExplorerPage({
         nonActionableCount: nonActCount,
       };
     });
-  }, [feedbackEntries, globalRegion, dateRange]);
+
+    return {
+      issueCategories: categories,
+      uncertainEntries: uncertain,
+      nonIssueCount: nonIssues.length,
+    };
+  }, [feedbackEntries, globalRegion, storeFilter, localDateFilter, dateRange, taxByCode]);
+
+  const actionsByCategory = useMemo(() => {
+    const map = new Map<string, typeof actionItems>();
+    issueCategories.forEach((cat) => {
+      const codeUpper = cat.id.toUpperCase();
+      const nameLower = cat.name.toLowerCase();
+      const matched = actionItems.filter((a) => {
+        if (storeFilter !== 'All' && a.storeId !== storeFilter) return false;
+        if (globalRegion !== 'all' && a.region !== globalRegion) return false;
+        const title = a.issueTitle.toLowerCase();
+        return a.issueTitle.toUpperCase().startsWith(codeUpper) || title.includes(nameLower);
+      });
+      map.set(cat.id, matched);
+    });
+    return map;
+  }, [issueCategories, actionItems, storeFilter, globalRegion]);
 
   const toggleSort = (field: SortField) => {
     if (sortBy === field) {
@@ -261,16 +331,42 @@ export function IssueExplorerPage({
             })}
           </div>
 
-          {/* Search */}
-          <div className="relative w-full lg:w-72 shrink-0">
-            <Search className="w-3.5 h-3.5 text-[#5A604D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search problem type or store..."
-              className="w-full pl-8 pr-3 py-2 text-xs text-[#303329] placeholder:text-[#5A604D]/65 bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
-            />
+          {/* Store, Date & Search */}
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
+            <select
+              aria-label="Filter by store"
+              value={storeFilter}
+              onChange={(e) => setStoreFilter(e.target.value)}
+              className="px-2.5 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+            >
+              {storeOptions.map((s) => (
+                <option key={s} value={s} className="bg-[#FAF7EC]">
+                  {s === 'All' ? 'All Stores' : s}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by date range"
+              value={localDateFilter}
+              onChange={(e) => setLocalDateFilter(e.target.value as 'all' | '7d' | '30d')}
+              className="px-2.5 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+            >
+              <option value="all" className="bg-[#FAF7EC]">All Dates</option>
+              <option value="7d" className="bg-[#FAF7EC]">Last 7 Days</option>
+              <option value="30d" className="bg-[#FAF7EC]">Last 30 Days</option>
+            </select>
+
+            <div className="relative w-full sm:w-56">
+              <Search className="w-3.5 h-3.5 text-[#5A604D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search problem type or store..."
+                className="w-full pl-8 pr-3 py-2 text-xs text-[#303329] placeholder:text-[#5A604D]/65 bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+              />
+            </div>
           </div>
         </div>
 
@@ -300,6 +396,12 @@ export function IssueExplorerPage({
               Needs action:{' '}
               <strong className="font-mono tabular-nums text-[#303329]">{avgActionability}%</strong>
             </span>
+            {nonIssueCount > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{nonIssueCount} general/positive comment(s) logged</span>
+              </>
+            )}
           </div>
           <span>Click any problem card to read sample messages and stores</span>
         </div>
@@ -458,6 +560,17 @@ export function IssueExplorerPage({
                         <span className="px-1.5 py-0.5 rounded bg-[#DCE2C4]/50 text-[#5A604D]">
                           Non-actionable: {issue.nonActionableCount ?? 0}
                         </span>
+                        {(() => {
+                          const linked = actionsByCategory.get(issue.id) ?? [];
+                          const pending = linked.filter((a) => a.status !== 'Resolved' && a.status !== 'Rejected').length;
+                          const resolved = linked.filter((a) => a.status === 'Resolved').length;
+                          if (linked.length === 0) return null;
+                          return (
+                            <span className="px-1.5 py-0.5 rounded bg-[#9CA764]/20 text-[#343D25]">
+                              Tasks: {pending} pending · {resolved} resolved
+                            </span>
+                          );
+                        })()}
                       </div>
                     )}
 
@@ -474,6 +587,40 @@ export function IssueExplorerPage({
           </div>
         )}
       </section>
+
+      {/* Dedicated Review-Required Section for Uncertain Predictions */}
+      {uncertainEntries.length > 0 && (
+        <section className="surface-panel rounded-xl p-5 space-y-3 border border-[#B86A1B]/35 bg-[#B86A1B]/5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[#8D4F12]">
+                Needs Manual Review ({uncertainEntries.length} Uncertain Prediction{uncertainEntries.length === 1 ? '' : 's'})
+              </h3>
+              <p className="text-xs text-[#5A604D]">
+                AI confidence was low for these messages, so they were held for review instead of being assigned to a department.
+              </p>
+            </div>
+          </div>
+          <div className="space-y-2">
+            {uncertainEntries.map((entry) => (
+              <div
+                key={entry.id}
+                className="p-3 rounded-lg bg-[#FAF7EC] border border-[#DCE2C4] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[#303329]">{entry.originalText}</div>
+                  <div className="text-[11px] text-[#5A604D]">
+                    {entry.storeId} · {entry.channel} · {entry.date} · {entry.confidence}% confidence
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#B86A1B]/15 text-[#8D4F12] shrink-0">
+                  Manual Review Required
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Evidence Detail Slide-Over Drawer */}
       <SlideOverDrawer
@@ -552,27 +699,58 @@ export function IssueExplorerPage({
             </div>
 
             <div>
-              <h3 className="text-xs font-semibold text-[#303329] mb-3">Sample Messages</h3>
-              <div className="space-y-3">
-                {selectedIssue.evidenceQuotes.map((ev, idx) => (
-                  <div
-                    key={idx}
-                    className="p-4 rounded-lg bg-[#F1E8C7]/60 border border-[#DCE2C4] space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between text-[11px] text-[#5A604D] font-mono tabular-nums">
-                      <span>
-                        <strong className="text-[#343D25]">{ev.storeId}</strong> · {ev.channel}
-                      </span>
-                      <span>{ev.date}</span>
-                    </div>
-                    <p className="text-xs text-[#303329] leading-relaxed">"{ev.quote}"</p>
-                    {ev.normalized && (
-                      <p className="text-xs text-[#5A604D]">
-                        <span className="text-[#343D25] font-semibold">Text Read by AI:</span> {ev.normalized}
-                      </p>
-                    )}
+              <h3 className="text-xs font-semibold text-[#303329] mb-2">
+                Related Action Items
+              </h3>
+              {(() => {
+                const linked = actionsByCategory.get(selectedIssue.id) ?? [];
+                if (linked.length === 0) {
+                  return <p className="text-xs text-[#5A604D]">No action items linked to this category yet.</p>;
+                }
+                return (
+                  <div className="space-y-2">
+                    {linked.map((act) => (
+                      <div key={act.id} className="p-2.5 rounded-lg bg-[#F1E8C7]/55 border border-[#DCE2C4] flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#303329] truncate">{act.storeName} · {act.department}</div>
+                          <div className="text-[11px] text-[#5A604D] truncate">{act.recommendedAction}</div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FAF7EC] border border-[#DCE2C4] text-[#303329] shrink-0">
+                          {act.status}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                );
+              })()}
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold text-[#303329] mb-3">
+                Feedback Records ({selectedIssue.evidenceQuotes.length})
+              </h3>
+              <div className="space-y-2.5">
+                {selectedIssue.evidenceQuotes.map((ev, idx) => {
+                  const rowKey = `${selectedIssue.id}-${idx}`;
+                  const isOpen = expandedFeedbackId === rowKey;
+                  return (
+                    <div key={rowKey} className="rounded-lg bg-[#F1E8C7]/50 border border-[#DCE2C4] p-3 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-[#343D25]">
+                          {ev.storeId} · {ev.channel} · {ev.date}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedFeedbackId(isOpen ? null : rowKey)}
+                          className="text-[11px] font-semibold text-[#343D25] hover:underline cursor-pointer"
+                        >
+                          {isOpen ? 'Hide Full Record' : 'Open Record'}
+                        </button>
+                      </div>
+                      <p className={`text-[#303329] ${isOpen ? '' : 'line-clamp-2'}`}>{ev.quote}</p>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

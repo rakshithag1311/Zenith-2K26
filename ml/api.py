@@ -245,12 +245,23 @@ def _build_user_records_joined(user_records: Dict[str, List[Dict[str, Any]]]) ->
     act_rows = user_records["action_items"]
 
     fb_by_id = {str(r["id"]): r for r in fb_rows}
-    pred_by_fb = {str(p["feedback_id"]): p for p in pred_rows}
+    pred_by_fb: Dict[str, Dict[str, Any]] = {}
+    for p in pred_rows:
+        fid = str(p["feedback_id"])
+        if fid not in pred_by_fb:
+            pred_by_fb[fid] = p
     pred_by_id = {str(p["id"]): p for p in pred_rows}
 
     joined_feedback = []
     for fb in fb_rows:
         pred = pred_by_fb.get(str(fb["id"]))
+        issue_type = str((pred or {}).get("issue_type") or "Unclassified")
+        raw_dept = str((pred or {}).get("department") or "").strip()
+        dept = (
+            "Needs Manual Review"
+            if issue_type.upper().startswith("UNCERTAIN") or raw_dept == "Needs Manual Review"
+            else _norm_dept(raw_dept)
+        )
         joined_feedback.append(
             {
                 "fb": fb,
@@ -258,8 +269,8 @@ def _build_user_records_joined(user_records: Dict[str, List[Dict[str, Any]]]) ->
                 "dt": _parse_iso_dt(fb.get("created_at")),
                 "region": _norm_region(fb.get("region")),
                 "channel": CHANNEL_TO_UI.get(str(fb.get("source") or ""), "Online Reviews"),
-                "issueType": str((pred or {}).get("issue_type") or "Unclassified"),
-                "department": _norm_dept((pred or {}).get("department")),
+                "issueType": issue_type,
+                "department": dept,
                 "severity": _norm_sev((pred or {}).get("severity")),
                 "actionable": bool((pred or {}).get("actionable")),
                 "confidence": float((pred or {}).get("confidence") or 0.9),

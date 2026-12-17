@@ -374,13 +374,21 @@ function joinRawSupabaseRecords(raw: RawSupabaseUserRecords) {
     fbById.set(String(fb.id), fb);
   }
   for (const p of raw.ml_predictions) {
-    predByFb.set(String(p.feedback_id), p);
+    const fid = String(p.feedback_id);
+    if (!predByFb.has(fid)) {
+      predByFb.set(fid, p);
+    }
     predById.set(String(p.id), p);
   }
 
   const joinedFeedback = raw.feedback_records.map((fb) => {
     const pred = predByFb.get(String(fb.id));
     const issueType = String(pred?.issue_type ?? 'Unclassified');
+    const rawDept = String(pred?.department ?? '').trim();
+    const dept =
+      issueType.toUpperCase().startsWith('UNCERTAIN') || rawDept === 'Needs Manual Review'
+        ? ('Needs Manual Review' as unknown as Department)
+        : normDept(rawDept);
     const confRaw = Number(pred?.confidence ?? 0.9);
     return {
       fb,
@@ -389,7 +397,7 @@ function joinRawSupabaseRecords(raw: RawSupabaseUserRecords) {
       region: normRegion(fb.region),
       channel: CHANNEL_TO_UI[String(fb.source ?? '')] ?? ('Online Reviews' as FeedbackChannel),
       issueType,
-      department: normDept(pred?.department),
+      department: dept,
       severity: normSev(pred?.severity),
       actionable: Boolean(pred?.actionable),
       confidence: Number.isFinite(confRaw) ? confRaw : 0.9,
