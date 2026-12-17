@@ -8,8 +8,9 @@ import {
   ShieldAlert,
   Sliders,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSharedReference } from '../services/intelligenceService';
+import { loadWorkspaceSettings, saveWorkspaceSettings } from '../services/supabaseDataService';
 import { Department } from '../types/intelligence';
 import { SeverityText } from '../components/ui/SeverityText';
 
@@ -71,8 +72,44 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       s.city.toLowerCase().includes(storeQuery.toLowerCase())
   );
 
-  const handleSave = () => {
-    onNotify('Changes saved locally.');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    loadWorkspaceSettings().then((saved) => {
+      if (!saved) return;
+      if (typeof saved.min_surge_pct === 'number') setMinSurgePct(saved.min_surge_pct);
+      if (typeof saved.min_confidence === 'number') setMinConfidence(saved.min_confidence);
+      if (typeof saved.dedup_similarity_threshold === 'number') {
+        setDedupSimilarityThreshold(saved.dedup_similarity_threshold);
+      }
+      setQuarantineUnverified(saved.quarantine_unverified);
+      setAutoDigestEmails(saved.auto_digest_emails);
+      if (Array.isArray(saved.languages) && saved.languages.length > 0) {
+        setLanguages(saved.languages as typeof languages);
+      }
+      if (Array.isArray(saved.dept_mapping) && saved.dept_mapping.length > 0) {
+        setDeptMapping(saved.dept_mapping as typeof deptMapping);
+      }
+    });
+  }, []);
+
+  const handleSave = async () => {
+    setSaving(true);
+    const res = await saveWorkspaceSettings({
+      min_surge_pct: minSurgePct,
+      min_confidence: minConfidence,
+      dedup_similarity_threshold: dedupSimilarityThreshold,
+      quarantine_unverified: quarantineUnverified,
+      auto_digest_emails: autoDigestEmails,
+      languages,
+      dept_mapping: deptMapping,
+    });
+    setSaving(false);
+    if (res.ok) {
+      onNotify('Settings saved to Supabase.');
+    } else {
+      onNotify(res.error ?? 'Could not save settings to Supabase.');
+    }
   };
 
   return (

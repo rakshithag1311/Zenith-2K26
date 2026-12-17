@@ -86,15 +86,29 @@ export async function ensureUserProfile(
     (typeof meta.picture === 'string' && meta.picture) ||
     null;
 
-  const { error } = await supabase.from('profiles').upsert(
+  const baseProfile = {
+    id: user.id,
+    full_name: fullName,
+    email,
+    avatar_url: avatarUrl,
+  };
+  let { error } = await supabase.from('profiles').upsert(
     {
-      id: user.id,
-      full_name: fullName,
-      email,
-      avatar_url: avatarUrl,
+      ...baseProfile,
+      last_login_at: new Date().toISOString(),
+      account_status: 'active',
     },
     { onConflict: 'id' }
   );
+
+  if (
+    error &&
+    (error.message.toLowerCase().includes('last_login_at') ||
+      error.message.toLowerCase().includes('account_status'))
+  ) {
+    const retry = await supabase.from('profiles').upsert(baseProfile, { onConflict: 'id' });
+    error = retry.error;
+  }
 
   if (error) {
     return { ok: false, error: `profiles RLS/insert error: ${error.message}`, isReturningUser };
@@ -465,4 +479,79 @@ export async function createManualTaskInSupabase(input: {
     confidence: 1.0,
     action_description: desc,
   }).then((res) => ({ ok: res.savedToSupabase, error: res.storageError }));
+}
+
+export interface WorkspaceSettingsPayload {
+  min_surge_pct: number;
+  min_confidence: number;
+  dedup_similarity_threshold: number;
+  quarantine_unverified: boolean;
+  auto_digest_emails: boolean;
+  languages: unknown[];
+  dept_mapping: unknown[];
+}
+
+export async function loadWorkspaceSettings(): Promise<WorkspaceSettingsPayload | null> {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  const session = data.session;
+  if (!session?.user?.id) return null;
+
+  try {
+    const { data: row, error } = await supabase
+      .from('workspace_settings')
+      .select('*')
+      .eq('user_id', session.user.id)
+      .maybeSingle();
+    if (!error && row) {
+      return {
+        min_surge_pct: Number(row.min_surge_pct ?? 200),
+        min_confidence: Number(row.min_confidence ?? 78),
+        dedup_similarity_threshold: Number(row.dedup_similarity_threshold ?? 88),
+        quarantine_unverified: Boolean(row.quarantine_unverified ?? true),
+        auto_digest_emails: Boolean(row.auto_digest_emails ?? true),
+        languages: Array.isArray(row.languages) ? row.languages : [],
+        dept_mapping: Array.isArray(row.dept_mapping) ? row.dept_mapping : [],
+      };
+    }
+  } catch {
+    // Fall back to user_metadata
+  }
+
+  const metaSettings = session.user.user_metadata?.workspace_settings;
+  if (metaSettings && typeof metaSettings === 'object') {
+    return metaSettings as WorkspaceSettingsPayload;
+  }
+  return null;
+}
+
+export async function saveWorkspaceSettings(
+  settings: WorkspaceSettingsPayload
+): Promise<{ ok: boolean; error: string | null }> {
+  if (!supabase) return { ok: false, error: 'Supabase not configured.' };
+  const { data } = await supabase.auth.getSession();
+  const session = data.session;
+  if (!session?.user?.id) return { ok: false, error: 'Authentication session missing.' };
+
+  const { error } = await supabase.from('workspace_settings').upsert(
+    {
+      user_id: session.user.id,
+      ...settings,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' }
+  );
+
+  if (!error) {
+    return { ok: true, error: null };
+  }
+
+  // Fallback to Supabase Auth user_metadata if workspace_settings table is not yet migrated
+  const { error: metaErr } = await supabase.auth.updateUser({
+    data: { workspace_settings: settings },
+  });
+  if (metaErr) {
+    return { ok: false, error: metaErr.message };
+  }
+  return { ok: true, error: null };
 }

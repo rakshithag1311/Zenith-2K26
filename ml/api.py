@@ -35,9 +35,11 @@ from ml.supabase_store import (
     SupabaseRLSBlockedError,
     fetch_user_profile,
     fetch_user_supabase_records,
+    fetch_workspace_settings,
     save_feedback_prediction_and_action,
     update_action_item_status,
     upsert_profile,
+    upsert_workspace_settings,
     verify_user_jwt,
 )
 
@@ -836,6 +838,11 @@ def predict_single_feedback(
                 action_description=f"Review {issue_label} for {resolved_sid or 'store/digital'} ({esc_rule}).",
                 submitter_role=validated_submitter_role,
                 source_type=source_type,
+                rating=req.rating,
+                priority=esc_rule,
+                model_version="rt05-tfidf-v1",
+                prediction_status="low_confidence" if is_low_conf else "success",
+                feedback_status="Needs Review" if is_low_conf else ("Routed" if int(pred["actionable"]) == 1 else "Logged"),
             )
             response["savedToSupabase"] = True
             response["supabaseIds"] = {
@@ -928,5 +935,25 @@ def patch_supabase_action(
             resolution_notes=req.resolution_notes,
         )
         return {"status": "ok", "action_item": updated}
+    except SupabaseRLSBlockedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/supabase/settings")
+def get_supabase_settings(authorization: Optional[str] = Header(default=None)) -> dict:
+    token, user = _require_authenticated_user(authorization)
+    settings = fetch_workspace_settings(token, user["id"])
+    return {"settings": settings}
+
+
+@app.put("/api/v1/supabase/settings")
+def put_supabase_settings(
+    payload: Dict[str, Any],
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    token, user = _require_authenticated_user(authorization)
+    try:
+        saved = upsert_workspace_settings(token, user["id"], payload)
+        return {"status": "ok", "settings": saved}
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

@@ -127,20 +127,41 @@ def upsert_profile(access_token: str, user: Dict[str, Any]) -> Optional[Dict[str
     full_name = (meta.get("full_name") or meta.get("name") or email.split("@")[0] or "PULSEIQ User").strip()
     avatar_url = meta.get("avatar_url") or meta.get("picture") or None
 
-    row = {
+    from datetime import datetime, timezone
+
+    base_row = {
         "id": user["id"],
         "full_name": full_name,
         "email": email,
         "avatar_url": avatar_url,
     }
-    res = _request_json(
-        f"{url}/rest/v1/profiles?on_conflict=id",
-        anon_key,
-        access_token=access_token,
-        method="POST",
-        payload=row,
-        extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
-    )
+    ext_row = {
+        **base_row,
+        "last_login_at": datetime.now(timezone.utc).isoformat(),
+        "account_status": "active",
+    }
+    try:
+        res = _request_json(
+            f"{url}/rest/v1/profiles?on_conflict=id",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload=ext_row,
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+        )
+    except SupabaseRLSBlockedError as exc:
+        err_l = str(exc).lower()
+        if exc.status_code == 400 and ("last_login_at" in err_l or "account_status" in err_l):
+            res = _request_json(
+                f"{url}/rest/v1/profiles?on_conflict=id",
+                anon_key,
+                access_token=access_token,
+                method="POST",
+                payload=base_row,
+                extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+            )
+        else:
+            raise
     return res[0] if isinstance(res, list) and res else res
 
 
@@ -190,6 +211,11 @@ def save_feedback_prediction_and_action(
     action_description: str,
     submitter_role: str = "customer",
     source_type: Optional[str] = None,
+    rating: Optional[float] = None,
+    priority: Optional[str] = None,
+    model_version: str = "rt05-tfidf-v1",
+    prediction_status: str = "success",
+    feedback_status: str = "Received",
 ) -> Dict[str, Any]:
     """Save feedback_records -> ml_predictions -> action_items under verified user_id."""
     url, anon_key = get_supabase_config()
@@ -205,7 +231,10 @@ def save_feedback_prediction_and_action(
         **fb_base_payload,
         "submitter_role": submitter_role,
         "source_type": source_type or source,
+        "status": feedback_status,
     }
+    if rating is not None:
+        fb_extended_payload["rating"] = int(round(rating))
     try:
         fb_rows = _request_json(
             f"{url}/rest/v1/feedback_records",
@@ -217,7 +246,9 @@ def save_feedback_prediction_and_action(
         )
     except SupabaseRLSBlockedError as exc:
         err_l = str(exc).lower()
-        if exc.status_code == 400 and ("submitter_role" in err_l or "source_type" in err_l):
+        if exc.status_code == 400 and any(
+            col in err_l for col in ("submitter_role", "source_type", "rating", "status")
+        ):
             fb_rows = _request_json(
                 f"{url}/rest/v1/feedback_records",
                 anon_key,
@@ -391,12 +422,81 @@ def update_action_item_status(
         return None
 
     encoded_id = urllib.parse.quote(str(action_id), safe="")
-    rows = _request_json(
-        f"{url}/rest/v1/action_items?id=eq.{encoded_id}",
+    if status == "Resolved":
+        from datetime import datetime, timezone
+
+        patch["resolved_at"] = datetime.now(timezone.utc).isoformat()
+    try:
+        rows = _request_json(
+            f"{url}/rest/v1/action_items?id=eq.{encoded_id}",
+            anon_key,
+            access_token=access_token,
+            method="PATCH",
+            payload=patch,
+            extra_headers={"Prefer": "return=representation"},
+        )
+    except SupabaseRLSBlockedError as exc:
+        if exc.status_code == 400 and "resolved_at" in str(exc).lower():
+            patch.pop("resolved_at", None)
+            rows = _request_json(
+                f"{url}/rest/v1/action_items?id=eq.{encoded_id}",
+                anon_key,
+                access_token=access_token,
+                method="PATCH",
+                payload=patch,
+                extra_headers={"Prefer": "return=representation"},
+            )
+        else:
+            raise
+
+    # Best-effort audit log into action_item_history when table is present
+    try:
+        _request_json(
+            f"{url}/rest/v1/action_item_history",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload={
+                "action_item_id": str(action_id),
+                "user_id": user_id,
+                "event_type": "status_update" if status else "task_update",
+                "old_value": str(owned_map[str(action_id)].get("status") or ""),
+                "new_value": str(status or assigned_department or assigned_to or "updated"),
+                "note": resolution_notes or assigned_to or None,
+            },
+        )
+    except SupabaseRLSBlockedError:
+        pass
+
+    return rows[0] if isinstance(rows, list) and rows else rows
+
+
+def fetch_workspace_settings(access_token: str, user_id: str) -> Optional[Dict[str, Any]]:
+    """Fetch user's persisted `workspace_settings` row if the table exists."""
+    url, anon_key = get_supabase_config()
+    uid_q = urllib.parse.quote(str(user_id), safe="")
+    try:
+        rows = _request_json(
+            f"{url}/rest/v1/workspace_settings?user_id=eq.{uid_q}&select=*&limit=1",
+            anon_key,
+            access_token=access_token,
+            method="GET",
+        )
+        return rows[0] if isinstance(rows, list) and rows else None
+    except SupabaseRLSBlockedError:
+        return None
+
+
+def upsert_workspace_settings(access_token: str, user_id: str, settings: Dict[str, Any]) -> Dict[str, Any]:
+    """Persist user's `workspace_settings` row in Supabase."""
+    url, anon_key = get_supabase_config()
+    payload = {**settings, "user_id": user_id}
+    res = _request_json(
+        f"{url}/rest/v1/workspace_settings?on_conflict=user_id",
         anon_key,
         access_token=access_token,
-        method="PATCH",
-        payload=patch,
-        extra_headers={"Prefer": "return=representation"},
+        method="POST",
+        payload=payload,
+        extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
     )
-    return rows[0] if isinstance(rows, list) and rows else rows
+    return res[0] if isinstance(res, list) and res else res
