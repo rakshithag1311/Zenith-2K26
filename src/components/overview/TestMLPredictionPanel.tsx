@@ -520,25 +520,30 @@ export function TestMLPredictionPanel({
           </div>
           {result.outcome_status === 'irrelevant' ? (
             <div
-              role="status"
-              className="flex items-start gap-2.5 p-4 rounded-xl bg-[#DCE2C4]/50 border border-[#DCE2C4] text-xs text-[#303329]"
+              role="alert"
+              className="flex items-start gap-2.5 p-4 rounded-xl bg-[#B83B33]/10 border border-[#B83B33]/30 text-xs text-[#B83B33]"
             >
-              <AlertCircle className="w-4 h-4 text-[#5A604D] shrink-0 mt-0.5" aria-hidden="true" />
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 {result.outcome_message ??
                   "This feedback doesn't appear to describe a retail-related issue. Please submit feedback related to store operations, products, services or customer experience."}
               </span>
             </div>
-          ) : result.outcome_status === 'uncertain' || result.is_low_confidence ? (
+          ) : result.outcome_status === 'new_retail_review' ||
+            result.outcome_status === 'uncertain' ||
+            result.is_low_confidence ? (
             <div
               role="status"
-              className="flex items-start gap-2.5 p-4 rounded-xl bg-[#B86A1B]/12 border border-[#B86A1B]/35 text-xs text-[#8D4F12]"
+              className="flex items-start gap-2.5 p-4 rounded-xl bg-[#F1E8C7]/75 border border-[#DCE2C4] text-xs text-[#303329]"
             >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                {result.outcome_message ??
-                  "We couldn't confidently identify the issue. Please provide more details about the problem."}
-              </span>
+              <AlertCircle className="w-4 h-4 text-[#343D25] shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <div className="font-semibold text-[#343D25]">Needs Review</div>
+                <p>
+                  {result.outcome_message ??
+                    'This appears to be a retail-related issue, but we could not confidently match it to an existing category. It has been flagged for further review.'}
+                </p>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -623,7 +628,8 @@ export function TestMLPredictionPanel({
           </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3.5 py-2.5 rounded-xl bg-[#F1E8C7]/55 border border-[#DCE2C4]">
+          {result.outcome_status !== 'irrelevant' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3.5 py-2.5 rounded-xl bg-[#F1E8C7]/55 border border-[#DCE2C4]">
             <span className="inline-flex items-center gap-1.5 text-[#303329]">
               <Database className="w-3.5 h-3.5 text-[#343D25]" aria-hidden="true" />
               {result.savedToSupabase ? (
@@ -649,6 +655,7 @@ export function TestMLPredictionPanel({
               </button>
             )}
           </div>
+          )}
         </div>
       )}
     </section>

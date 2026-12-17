@@ -164,10 +164,17 @@ def predict_single_with_confidence(
             lsa_pred_sim = float(sims[sem_classes.index(best_issue_id)])
         retail_sim = float(vec @ semantic_bundle["retail_centroid"])
 
+    # Separate retail-domain relevance check using LSA semantic centroid + vocabulary match
+    is_retail_relevant = True
+    if semantic_bundle is not None:
+        is_retail_relevant = bool(
+            retail_sim >= 0.18
+            or lsa_best_sim >= 0.36
+            or (matched_content >= 2 and best_issue_id != "NI03")
+        )
+
     # Check if input is completely unrelated / non-retail
-    if best_issue_id == "NI03" or (
-        semantic_bundle is not None and retail_sim < 0.14 and lsa_best_sim < 0.28 and matched_content == 0
-    ):
+    if not is_retail_relevant or (best_issue_id == "NI03" and retail_sim < 0.22 and matched_content == 0):
         return {
             "outcome_status": "irrelevant",
             "issue_type_id": "NI03",
@@ -176,6 +183,18 @@ def predict_single_with_confidence(
             "actionable": 0,
             "confidence": round(max(cal_conf, 0.75), 3),
             "is_low_confidence": False,
+        }
+
+    # If LinearSVC predicted NI03 despite strong retail-domain semantic relevance, flag as new retail issue for review
+    if best_issue_id == "NI03" and is_retail_relevant:
+        return {
+            "outcome_status": "new_retail_review",
+            "issue_type_id": "UNCERTAIN",
+            "suggested_issue_type_id": lsa_best_class if lsa_best_class != "NI03" else "NI02",
+            "severity": "low",
+            "actionable": 0,
+            "confidence": round(min(0.44, max(0.25, retail_sim)), 3),
+            "is_low_confidence": True,
         }
 
     margin_conf = float(1.0 / (1.0 + np.exp(-2.0 * top_score)))

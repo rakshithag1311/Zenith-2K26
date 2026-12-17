@@ -169,7 +169,7 @@ export interface SharedReferenceBundle {
 }
 
 export interface LivePredictResponse {
-  outcome_status?: 'recognised' | 'uncertain' | 'irrelevant';
+  outcome_status?: 'recognised' | 'new_retail_review' | 'uncertain' | 'irrelevant';
   outcome_message?: string | null;
   issue_type_id?: string;
   issue_name?: string;
@@ -1262,7 +1262,13 @@ export async function predictFeedbackLive(input: {
 
   // If Python backend could not reach Supabase over TLS, persist via the browser's
   // authenticated Supabase JS client (enforced by RLS).
-  if (!prediction.savedToSupabase && !prediction.customer_safe && token && prediction.severity) {
+  if (
+    !prediction.savedToSupabase &&
+    !prediction.customer_safe &&
+    prediction.outcome_status !== 'irrelevant' &&
+    token &&
+    prediction.severity
+  ) {
     const issueLabel = `${prediction.issue_type_id ?? 'UNCERTAIN'}: ${prediction.issue_name ?? 'Review'}`;
     const dept = prediction.department ?? prediction.owner_function ?? 'Store Operations';
     const sevCap =

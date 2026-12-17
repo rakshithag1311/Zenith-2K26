@@ -796,16 +796,30 @@ def predict_single_feedback(
             "This feedback doesn't appear to describe a retail-related issue. "
             "Please submit feedback related to store operations, products, services or customer experience."
         )
-    elif is_low_conf or outcome_status == "uncertain":
-        outcome_status = "uncertain"
-        issue_name = "Uncertain / Low Confidence (Needs Manual Review)"
-        owner_fn = "Needs Manual Review"
-        ui_dept = "Needs Manual Review"
-        esc_rule = "Needs Manual Review"
-        issue_label = "UNCERTAIN: Low Confidence (Needs Manual Review)"
-        outcome_message = (
-            "We couldn't confidently identify the issue. Please provide more details about the problem."
-        )
+    elif is_low_conf or outcome_status in {"uncertain", "new_retail_review"}:
+        conf_val = float(pred.get("confidence") or 0.0)
+        if outcome_status == "uncertain" and conf_val < 0.12:
+            outcome_status = "irrelevant"
+            issue_name = "Non-Retail / Irrelevant Input"
+            owner_fn = "None (not actionable)"
+            ui_dept = "None (not actionable)"
+            esc_rule = "No Action Needed"
+            issue_label = "NI03: Spam / irrelevant"
+            outcome_message = (
+                "This feedback doesn't appear to describe a retail-related issue. "
+                "Please submit feedback related to store operations, products, services or customer experience."
+            )
+        else:
+            outcome_status = "new_retail_review"
+            outcome_message = (
+                "This appears to be a retail-related issue, but we could not confidently match it "
+                "to an existing category. It has been flagged for further review."
+            )
+            issue_name = "Needs Review"
+            owner_fn = "Needs Manual Review"
+            ui_dept = "Needs Manual Review"
+            esc_rule = "Needs Manual Review"
+            issue_label = "UNCERTAIN: Needs Review"
     else:
         issue_name = str(tax_match["issue_type"])
         owner_fn = str(tax_match["owner_function"])
@@ -837,7 +851,7 @@ def predict_single_feedback(
         "supabaseIds": None,
     }
 
-    if req.save_to_supabase and token:
+    if req.save_to_supabase and token and outcome_status != "irrelevant":
         try:
             user = auth_user or verify_user_jwt(token)
             upsert_profile(token, user)
