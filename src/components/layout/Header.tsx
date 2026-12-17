@@ -36,6 +36,10 @@ const PAGE_TITLES: Record<NavPageId, { title: string; subtitle: string }> = {
     title: 'Customer Feedback',
     subtitle: 'Add feedback and see what AI found in it.',
   },
+  'employee-feedback': {
+    title: 'Employee Feedback',
+    subtitle: 'Report store shift notes, stock shortages, and equipment issues.',
+  },
   issues: {
     title: 'Problem Categories',
     subtitle: 'See the types of problems and how many reports each has.',

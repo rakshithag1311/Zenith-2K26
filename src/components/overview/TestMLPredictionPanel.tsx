@@ -68,9 +68,9 @@ function getSentimentSummary(res: LivePredictResponse): {
   label: string;
   toneClass: string;
 } {
-  const id = res.issue_type_id.toUpperCase();
-  const name = res.issue_name.toLowerCase();
-  const sev = res.severity.toLowerCase();
+  const id = (res.issue_type_id ?? '').toUpperCase();
+  const name = (res.issue_name ?? '').toLowerCase();
+  const sev = (res.severity ?? 'low').toLowerCase();
 
   if (id === 'NI01' || name.includes('praise') || name.includes('compliment')) {
     return { label: 'Positive', toneClass: 'text-[#2E6F40] bg-[#2E6F40]/12 border-[#2E6F40]/25' };
@@ -85,7 +85,7 @@ function getSentimentSummary(res: LivePredictResponse): {
 }
 
 function getFriendlyCategory(res: LivePredictResponse): string {
-  const id = res.issue_type_id.toUpperCase();
+  const id = (res.issue_type_id ?? '').toUpperCase();
   if (id === 'UNCERTAIN') return 'Needs Manual Review';
   if (id === 'NI01') return 'Customer Compliment';
   if (id.startsWith('NI')) return 'General Comment / Non-Issue';
@@ -102,8 +102,8 @@ function getFriendlyCategory(res: LivePredictResponse): string {
 }
 
 function getRecommendedAction(res: LivePredictResponse): string {
-  const dept = res.department ?? res.owner_function;
-  const sev = res.severity.toLowerCase();
+  const dept = res.department ?? res.owner_function ?? 'Store Operations';
+  const sev = (res.severity ?? 'low').toLowerCase();
   if (res.is_low_confidence || res.issue_type_id === 'UNCERTAIN') {
     return 'Review this message manually before creating a store task.';
   }
@@ -116,14 +116,51 @@ function getRecommendedAction(res: LivePredictResponse): string {
   return `Assign to ${dept} to investigate and resolve during the next shift check.`;
 }
 
+const EMPLOYEE_SAMPLES: SampleFeedback[] = [
+  {
+    label: 'Stock shortage (Milk)',
+    channel: 'staff_shift_note',
+    text: 'Dairy shelf is empty, milk cartons ran out during morning rush.',
+  },
+  {
+    label: 'Freezer problem',
+    channel: 'staff_shift_note',
+    text: 'The freezer is not working in our store and ice cream is melting.',
+  },
+  {
+    label: 'Cleanliness issue',
+    channel: 'staff_shift_note',
+    text: 'Store floor near entrance is wet and washroom needs cleaning.',
+  },
+  {
+    label: 'Staff shortage',
+    channel: 'staff_shift_note',
+    text: 'Only one cashier on billing counter, long queue at checkout.',
+  },
+  {
+    label: 'Delivery delay',
+    channel: 'staff_shift_note',
+    text: 'Morning fresh produce delivery truck is delayed by 3 hours.',
+  },
+];
+
 interface TestMLPredictionPanelProps {
   onNavigate?: (page: NavPageId) => void;
+  mode?: 'default' | 'customer' | 'employee';
+  userRole?: 'customer' | 'employee' | 'manager';
 }
 
-export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps) {
+export function TestMLPredictionPanel({
+  onNavigate,
+  mode = 'default',
+  userRole = 'manager',
+}: TestMLPredictionPanelProps) {
+  const isEmployeeMode = mode === 'employee';
+  const isCustomerUser = userRole === 'customer';
   const [text, setText] = useState('');
-  const [channel, setChannel] = useState('online_review');
+  const [channel, setChannel] = useState(isEmployeeMode ? 'staff_shift_note' : 'online_review');
   const [storeId, setStoreId] = useState('');
+  const [isImported, setIsImported] = useState(false);
   const [loading, setLoading] = useState(false);
   const [csvStatus, setCsvStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +170,7 @@ export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps
   const runPrediction = async (feedbackText: string, feedbackChannel: string, selectedStore: string) => {
     const trimmed = feedbackText.trim();
     if (!trimmed) {
-      setError('Please enter customer or staff feedback before analysing.');
+      setError('Please enter feedback before submitting.');
       setResult(null);
       return;
     }
@@ -144,6 +181,9 @@ export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps
       const prediction = await predictFeedbackLive({
         text: trimmed,
         channel: feedbackChannel,
+        source_type: feedbackChannel === 'call_centre_ticket' ? 'call_centre' : feedbackChannel,
+        submitter_role: isEmployeeMode ? 'employee' : isImported ? 'imported' : undefined,
+        is_imported: isImported,
         store_id: selectedStore || undefined,
       });
       setResult(prediction);
@@ -210,6 +250,9 @@ export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps
         lastPred = await predictFeedbackLive({
           text: cleanRow,
           channel,
+          source_type: channel === 'call_centre_ticket' ? 'call_centre' : channel,
+          submitter_role: isEmployeeMode ? 'employee' : 'imported',
+          is_imported: !isEmployeeMode,
           store_id: storeId || undefined,
         });
         if (lastPred.savedToSupabase) savedCount += 1;
@@ -224,12 +267,13 @@ export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps
     }
   };
 
-  const sentiment = result ? getSentimentSummary(result) : null;
+  const sentiment = result && !result.customer_safe && !isCustomerUser ? getSentimentSummary(result) : null;
+  const activeSamples = isEmployeeMode ? EMPLOYEE_SAMPLES : SAMPLE_FEEDBACKS;
 
   return (
     <section
       id="ai-feedback-analysis"
-      aria-label="Try AI Feedback Analysis"
+      aria-label={isEmployeeMode ? 'Report Store Operational Issue' : 'Try AI Feedback Analysis'}
       className="surface-panel-elevated rounded-2xl p-5 sm:p-6 space-y-5"
     >
       {/* Header with friendly AI bot illustration */}
@@ -237,32 +281,42 @@ export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps
         <FeedbackAnalyzerBotIcon />
         <div>
           <h2 className="text-base sm:text-lg font-bold text-[#303329] tracking-tight">
-            Try AI Feedback Analysis
+            {isEmployeeMode
+              ? 'Submit Store Shift Note or Operational Issue'
+              : isCustomerUser
+              ? 'Share Your Store Feedback'
+              : 'Try AI Feedback Analysis'}
           </h2>
           <p className="text-xs sm:text-sm text-[#5A604D] mt-0.5">
-            Enter a customer review or staff report and let AI identify the problem.
+            {isEmployeeMode
+              ? 'Report stock shortages, equipment problems, cleanliness, or delivery delays.'
+              : isCustomerUser
+              ? 'Tell us about your shopping experience so our store team can help.'
+              : 'Enter a customer review, transcript, or staff report and let AI identify and route the problem.'}
           </p>
         </div>
       </div>
 
       {/* Clickable Example Feedback Chips */}
-      <div className="space-y-2">
-        <span className="text-xs font-medium text-[#5A604D] block">
-          Click an example to test how it works:
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          {SAMPLE_FEEDBACKS.map((sample) => (
-            <button
-              key={sample.label}
-              type="button"
-              onClick={() => handleSampleClick(sample)}
-              className="px-3 py-1.5 text-xs font-medium rounded-full bg-[#F1E8C7] hover:bg-[#DCE2C4] text-[#303329] border border-[#DCE2C4] transition-colors cursor-pointer"
-            >
-              {sample.label}
-            </button>
-          ))}
+      {!isCustomerUser && (
+        <div className="space-y-2">
+          <span className="text-xs font-medium text-[#5A604D] block">
+            Click an example to test how it works:
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {activeSamples.map((sample) => (
+              <button
+                key={sample.label}
+                type="button"
+                onClick={() => handleSampleClick(sample)}
+                className="px-3 py-1.5 text-xs font-medium rounded-full bg-[#F1E8C7] hover:bg-[#DCE2C4] text-[#303329] border border-[#DCE2C4] transition-colors cursor-pointer"
+              >
+                {sample.label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Input Form */}
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -300,41 +354,57 @@ export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps
               </select>
             </div>
 
-            <div>
-              <label htmlFor="ml-channel-select" className="block text-[11px] font-medium text-[#5A604D] mb-1">
-                Feedback Source
-              </label>
-              <select
-                id="ml-channel-select"
-                value={channel}
-                onChange={(e) => setChannel(e.target.value)}
-                className="px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/70 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
-              >
-                <option value="online_review">Online Review</option>
-                <option value="in_app">App Rating</option>
-                <option value="staff_shift_note">Staff Shift Note</option>
-                <option value="call_centre_ticket">Call Centre Ticket</option>
-              </select>
-            </div>
+            {!isCustomerUser && (
+              <>
+                <div>
+                  <label htmlFor="ml-channel-select" className="block text-[11px] font-medium text-[#5A604D] mb-1">
+                    Feedback Source
+                  </label>
+                  <select
+                    id="ml-channel-select"
+                    value={channel}
+                    onChange={(e) => setChannel(e.target.value)}
+                    className="px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/70 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+                  >
+                    <option value="online_review">Online Review</option>
+                    <option value="in_app">App Rating</option>
+                    <option value="staff_shift_note">Staff Shift Note</option>
+                    <option value="call_centre_ticket">Call Centre Transcript</option>
+                  </select>
+                </div>
 
-            <div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".csv,.txt"
-                onChange={(e) => void handleCsvUpload(e)}
-                className="hidden"
-              />
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#303329] bg-[#F1E8C7] hover:bg-[#DCE2C4] border border-[#DCE2C4] rounded-lg transition-colors cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5 text-[#343D25]" aria-hidden="true" />
-                <span>Upload CSV / TXT</span>
-              </button>
-            </div>
+                {!isEmployeeMode && (
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs text-[#303329] bg-[#F1E8C7]/70 border border-[#DCE2C4] rounded-lg cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isImported}
+                      onChange={(e) => setIsImported(e.target.checked)}
+                      className="rounded border-[#DCE2C4]"
+                    />
+                    <span>Imported external source</span>
+                  </label>
+                )}
+
+                <div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,.txt"
+                    onChange={(e) => void handleCsvUpload(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#303329] bg-[#F1E8C7] hover:bg-[#DCE2C4] border border-[#DCE2C4] rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#343D25]" aria-hidden="true" />
+                    <span>Import CSV / TXT</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           <button
@@ -378,8 +448,25 @@ export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps
         </div>
       )}
 
-      {/* Clean Beginner-Friendly Analysis Result */}
-      {result && sentiment && (
+      {/* Customer-Safe Confirmation (No Internal AI Details Exposed) */}
+      {result && (result.customer_safe || isCustomerUser) && (
+        <div
+          role="status"
+          className="pt-4 border-t border-[#DCE2C4] flex items-start gap-3 p-4 rounded-xl bg-[#2E6F40]/10 border border-[#2E6F40]/25 text-sm text-[#2E6F40]"
+        >
+          <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          <div>
+            <div className="font-semibold">Feedback Submitted</div>
+            <p className="text-xs text-[#303329] mt-0.5">
+              {result.confirmation_message ??
+                'Thank you for your feedback! Our store team has received your message and will review it shortly.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Beginner-Friendly Analysis Result (Authorized Employees & Managers) */}
+      {result && !result.customer_safe && !isCustomerUser && sentiment && (
         <div className="pt-4 border-t border-[#DCE2C4] space-y-4">
           {result.is_low_confidence && (
             <div
@@ -435,7 +522,7 @@ export function TestMLPredictionPanel({ onNavigate }: TestMLPredictionPanelProps
                 <span>Severity</span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <SeverityText severity={formatSeverity(result.severity)} />
+                <SeverityText severity={formatSeverity(result.severity ?? 'low')} />
                 {typeof result.confidence === 'number' && (
                   <span className="text-[11px] font-mono text-[#5A604D]">
                     {Math.round(result.confidence * 100)}% match

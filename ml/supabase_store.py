@@ -104,6 +104,21 @@ def verify_user_jwt(access_token: str) -> Dict[str, Any]:
     return user
 
 
+def fetch_user_profile(access_token: str, user_id: str) -> Optional[Dict[str, Any]]:
+    """Fetch the authenticated user's profile row from `profiles`."""
+    url, anon_key = get_supabase_config()
+    uid_q = urllib.parse.quote(str(user_id), safe="")
+    rows = _request_json(
+        f"{url}/rest/v1/profiles?id=eq.{uid_q}&select=*&limit=1",
+        anon_key,
+        access_token=access_token,
+        method="GET",
+    )
+    if isinstance(rows, list) and rows:
+        return rows[0]
+    return None
+
+
 def upsert_profile(access_token: str, user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Ensure a row exists in `profiles` (id, full_name, email, avatar_url) for verified user."""
     url, anon_key = get_supabase_config()
@@ -173,24 +188,46 @@ def save_feedback_prediction_and_action(
     department: str,
     confidence: float,
     action_description: str,
+    submitter_role: str = "customer",
+    source_type: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Save feedback_records -> ml_predictions -> action_items under verified user_id."""
     url, anon_key = get_supabase_config()
 
-    fb_rows = _request_json(
-        f"{url}/rest/v1/feedback_records",
-        anon_key,
-        access_token=access_token,
-        method="POST",
-        payload={
-            "user_id": user_id,
-            "feedback_text": feedback_text,
-            "source": source,
-            "store_id": store_id,
-            "region": region,
-        },
-        extra_headers={"Prefer": "return=representation"},
-    )
+    fb_base_payload: Dict[str, Any] = {
+        "user_id": user_id,
+        "feedback_text": feedback_text,
+        "source": source,
+        "store_id": store_id,
+        "region": region,
+    }
+    fb_extended_payload: Dict[str, Any] = {
+        **fb_base_payload,
+        "submitter_role": submitter_role,
+        "source_type": source_type or source,
+    }
+    try:
+        fb_rows = _request_json(
+            f"{url}/rest/v1/feedback_records",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload=fb_extended_payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+    except SupabaseRLSBlockedError as exc:
+        err_l = str(exc).lower()
+        if exc.status_code == 400 and ("submitter_role" in err_l or "source_type" in err_l):
+            fb_rows = _request_json(
+                f"{url}/rest/v1/feedback_records",
+                anon_key,
+                access_token=access_token,
+                method="POST",
+                payload=fb_base_payload,
+                extra_headers={"Prefer": "return=representation"},
+            )
+        else:
+            raise
     fb_row = fb_rows[0] if isinstance(fb_rows, list) and fb_rows else fb_rows
     feedback_id = fb_row["id"]
 

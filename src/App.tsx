@@ -13,6 +13,7 @@ import {
 import { supabase } from './lib/supabaseClient';
 import { ActionCenterPage } from './pages/ActionCenterPage';
 import { EmergingAlertsPage } from './pages/EmergingAlertsPage';
+import { EmployeeFeedbackPage } from './pages/EmployeeFeedbackPage';
 import { FeedbackIntelligencePage } from './pages/FeedbackIntelligencePage';
 import { IssueExplorerPage } from './pages/IssueExplorerPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -22,6 +23,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import {
   clearIntelligenceCache,
   downloadTextFile,
+  fetchAuthRole,
   fetchOverviewMetrics,
   OverviewMetricsResponse,
   useUserDashboard,
@@ -44,6 +46,7 @@ import {
   NotificationItem,
   RegionId,
   Severity,
+  UserRole,
 } from './types/intelligence';
 
 const REGION_NAMES: Record<RegionId, string> = {
@@ -77,6 +80,7 @@ export default function App() {
   const backfilledUsersRef = useRef<Set<string>>(new Set());
 
   const [activePage, setActivePage] = useState<NavPageId>('overview');
+  const [userRole, setUserRole] = useState<UserRole>('manager');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -175,6 +179,13 @@ export default function App() {
     }
 
     window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
+    fetchAuthRole().then(({ role }) => {
+      if (!active) return;
+      setUserRole(role);
+      if (role === 'customer') {
+        setActivePage('feedback');
+      }
+    });
     ensureUserProfile(session).then((prof) => {
       if (!active) return;
       setIsReturningProfile(prof.isReturningUser);
@@ -644,7 +655,19 @@ export default function App() {
           )}
 
           {activePage === 'feedback' && (
-            <FeedbackIntelligencePage globalRegion={region} />
+            <FeedbackIntelligencePage
+              globalRegion={region}
+              userRole={userRole}
+              onNavigate={setActivePage}
+            />
+          )}
+
+          {activePage === 'employee-feedback' && (
+            <EmployeeFeedbackPage
+              globalRegion={region}
+              userRole={userRole}
+              onNavigate={setActivePage}
+            />
           )}
 
           {activePage === 'issues' && (

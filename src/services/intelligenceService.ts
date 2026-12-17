@@ -169,19 +169,23 @@ export interface SharedReferenceBundle {
 }
 
 export interface LivePredictResponse {
-  issue_type_id: string;
-  issue_name: string;
-  owner_function: string;
+  issue_type_id?: string;
+  issue_name?: string;
+  owner_function?: string;
   department?: string;
-  severity: string;
-  actionable: number;
+  severity?: string;
+  actionable?: number;
   confidence?: number;
   is_low_confidence?: boolean;
   suggested_issue_type_id?: string | null;
   suggested_issue_name?: string | null;
-  escalation_rule: string;
+  escalation_rule?: string;
   resolved_store_id?: string | null;
   resolved_region?: string | null;
+  customer_safe?: boolean;
+  confirmation_message?: string;
+  submitter_role?: string;
+  source_type?: string;
   savedToSupabase?: boolean;
   storageError?: string | null;
   supabaseIds?: {
@@ -189,6 +193,14 @@ export interface LivePredictResponse {
     prediction_id: string;
     action_id?: string | null;
   } | null;
+}
+
+export interface TaxonomyItem {
+  issueTypeId: string;
+  name: string;
+  description: string;
+  department: Department;
+  severityFloor: string;
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
@@ -1166,9 +1178,43 @@ export function useSharedReference(): SharedReferenceBundle {
   return state;
 }
 
+export async function fetchAuthRole(): Promise<{ role: 'customer' | 'employee' | 'manager'; department: string | null }> {
+  const { token } = await getAuthContext();
+  if (!token) return { role: 'customer', department: null };
+  try {
+    const res = await fetch(`${API_BASE}/auth/role`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const role = data.role === 'customer' || data.role === 'employee' ? data.role : 'manager';
+      return { role, department: data.department ?? null };
+    }
+  } catch {
+    // Fallback below if FastAPI is unreachable
+  }
+  return { role: 'manager', department: null };
+}
+
+export async function fetchIssueTaxonomy(): Promise<TaxonomyItem[]> {
+  try {
+    const res = await fetch(`${API_BASE}/taxonomy`);
+    if (res.ok) {
+      const data = await res.json();
+      return (data.items ?? []) as TaxonomyItem[];
+    }
+  } catch {
+    // Ignore when backend is offline
+  }
+  return [];
+}
+
 export async function predictFeedbackLive(input: {
   text: string;
   channel?: string;
+  source_type?: string;
+  submitter_role?: string;
+  is_imported?: boolean;
   store_id?: string;
   region?: string;
   rating?: number;
@@ -1191,9 +1237,9 @@ export async function predictFeedbackLive(input: {
 
   // If Python backend could not reach Supabase over TLS, persist via the browser's
   // authenticated Supabase JS client (enforced by RLS).
-  if (!prediction.savedToSupabase && token) {
-    const issueLabel = `${prediction.issue_type_id}: ${prediction.issue_name}`;
-    const dept = prediction.department ?? prediction.owner_function;
+  if (!prediction.savedToSupabase && !prediction.customer_safe && token && prediction.severity) {
+    const issueLabel = `${prediction.issue_type_id ?? 'UNCERTAIN'}: ${prediction.issue_name ?? 'Review'}`;
+    const dept = prediction.department ?? prediction.owner_function ?? 'Store Operations';
     const sevCap =
       prediction.severity.charAt(0).toUpperCase() + prediction.severity.slice(1).toLowerCase();
     const direct = await savePredictionToSupabaseDirect({
@@ -1203,12 +1249,12 @@ export async function predictFeedbackLive(input: {
       region: prediction.resolved_region ?? input.region ?? null,
       issue_type: issueLabel,
       severity: sevCap,
-      actionable: Number(prediction.actionable),
+      actionable: Number(prediction.actionable ?? 0),
       department: dept,
       confidence: Number(prediction.confidence ?? 0.9),
       action_description: `Review ${issueLabel} for ${
         prediction.resolved_store_id || 'store/digital'
-      } (${prediction.escalation_rule}).`,
+      } (${prediction.escalation_rule ?? 'Standard'}).`,
     });
     if (direct.savedToSupabase) {
       prediction.savedToSupabase = true;

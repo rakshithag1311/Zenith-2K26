@@ -33,6 +33,7 @@ from ml.insights import (
 from ml.predict import predict_single_with_confidence
 from ml.supabase_store import (
     SupabaseRLSBlockedError,
+    fetch_user_profile,
     fetch_user_supabase_records,
     save_feedback_prediction_and_action,
     update_action_item_status,
@@ -67,7 +68,19 @@ class PredictRequest(BaseModel):
     text: str = Field(..., min_length=1, description="Customer or staff feedback text")
     channel: str = Field(
         default="online_review",
-        description="online_review | in_app | staff_shift_note | call_centre_ticket",
+        description="online_review | in_app | staff_shift_note | call_centre | call_centre_ticket",
+    )
+    source_type: Optional[str] = Field(
+        default=None,
+        description="Optional normalized source: online_review | in_app | staff_shift_note | call_centre",
+    )
+    submitter_role: Optional[str] = Field(
+        default=None,
+        description="Optional submitter role (validated against authenticated role): customer | employee | imported",
+    )
+    is_imported: bool = Field(
+        default=False,
+        description="True when importing external online reviews or call-centre transcripts",
     )
     store_id: Optional[str] = Field(default=None, description="Optional store ID such as ST-D69EG")
     region: Optional[str] = Field(default=None, description="Optional store region")
@@ -115,6 +128,66 @@ def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
     if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
         return parts[1].strip()
     return None
+
+
+def _resolve_authenticated_role(user: Dict[str, Any], token: str) -> tuple[str, Optional[str]]:
+    """Resolve user role ('customer' | 'employee' | 'manager') from verified JWT/profile."""
+    app_meta = user.get("app_metadata") or {}
+    user_meta = user.get("user_metadata") or {}
+    raw_role = str(app_meta.get("role") or user_meta.get("role") or "").strip().lower()
+    raw_dept = app_meta.get("department") or user_meta.get("department")
+
+    if not raw_role:
+        try:
+            prof = fetch_user_profile(token, user["id"])
+            if prof:
+                raw_role = str(prof.get("role") or "").strip().lower()
+                raw_dept = raw_dept or prof.get("department")
+        except SupabaseRLSBlockedError:
+            pass
+
+    if raw_role in {"customer", "shopper", "user"}:
+        return "customer", None
+    if raw_role in {"employee", "staff", "associate", "store_staff"}:
+        return "employee", str(raw_dept) if raw_dept else None
+    return "manager", str(raw_dept) if raw_dept else None
+
+
+def _normalize_source_and_role(req: PredictRequest, auth_role: Optional[str]) -> tuple[str, str, str]:
+    """Return (ml_channel, normalized_source_type, validated_submitter_role)."""
+    raw_src = (req.source_type or req.channel or "online_review").strip().lower()
+    if raw_src in {"call_centre", "call_centre_ticket", "call_center"}:
+        ml_channel = "call_centre_ticket"
+        source_type = "call_centre"
+    elif raw_src in {"staff_shift_note", "staff_note", "shift_note"}:
+        ml_channel = "staff_shift_note"
+        source_type = "staff_shift_note"
+    elif raw_src in {"in_app", "app_rating", "in_app_rating"}:
+        ml_channel = "in_app"
+        source_type = "in_app"
+    else:
+        ml_channel = "online_review"
+        source_type = "online_review"
+
+    req_role = (req.submitter_role or "").strip().lower()
+    if auth_role == "customer":
+        # Customers cannot escalate their submitter_role via client payload.
+        if source_type == "staff_shift_note":
+            ml_channel = "in_app"
+            source_type = "in_app"
+        return ml_channel, source_type, "customer"
+
+    if auth_role == "employee":
+        return ml_channel, source_type, "employee"
+
+    # Manager or unauthenticated batch/preview
+    if req.is_imported or req_role in {"imported", "system", "system/imported"}:
+        return ml_channel, source_type, "imported"
+    if req_role == "employee" or source_type == "staff_shift_note":
+        return ml_channel, source_type, "employee"
+    if req_role == "customer" or source_type in {"in_app", "online_review"}:
+        return ml_channel, source_type, "customer"
+    return ml_channel, source_type, "imported" if source_type == "call_centre" else "customer"
 
 
 def _require_authenticated_user(authorization: Optional[str]) -> tuple[str, Dict[str, Any]]:
@@ -633,6 +706,19 @@ def predict_single_feedback(
     if not (MODEL_DIR / "issue_type_model.joblib").exists():
         raise HTTPException(status_code=503, detail="Trained ML models not found in models/.")
 
+    token = _extract_bearer_token(authorization)
+    auth_user: Optional[Dict[str, Any]] = None
+    auth_role: Optional[str] = None
+    if token:
+        try:
+            auth_user = verify_user_jwt(token)
+            auth_role, _ = _resolve_authenticated_role(auth_user, token)
+        except SupabaseRLSBlockedError:
+            auth_user = None
+            auth_role = None
+
+    ml_channel, source_type, validated_submitter_role = _normalize_source_and_role(req, auth_role)
+
     stores_df = pd.read_csv(DATA_DIR / "store_master.csv", dtype=str)
     taxonomy_df = pd.read_csv(DATA_DIR / "issue_taxonomy.csv", dtype=str)
 
@@ -640,7 +726,7 @@ def predict_single_feedback(
         [
             {
                 "feedback_id": "LIVE-001",
-                "channel": req.channel,
+                "channel": ml_channel,
                 "created_at": "2026-09-27T12:00:00",
                 "store_id": req.store_id or "",
                 "rating": req.rating,
@@ -687,21 +773,23 @@ def predict_single_feedback(
         "escalation_rule": esc_rule,
         "resolved_store_id": resolved_sid,
         "resolved_region": resolved_region,
+        "submitter_role": validated_submitter_role,
+        "source_type": source_type,
+        "customer_safe": False,
         "savedToSupabase": False,
         "storageError": None,
         "supabaseIds": None,
     }
 
-    token = _extract_bearer_token(authorization)
     if req.save_to_supabase and token:
         try:
-            user = verify_user_jwt(token)
+            user = auth_user or verify_user_jwt(token)
             upsert_profile(token, user)
             saved = save_feedback_prediction_and_action(
                 access_token=token,
                 user_id=user["id"],
                 feedback_text=req.text,
-                source=req.channel,
+                source=ml_channel,
                 store_id=resolved_sid,
                 region=resolved_region,
                 issue_type=issue_label,
@@ -710,6 +798,8 @@ def predict_single_feedback(
                 department=ui_dept,
                 confidence=float(pred["confidence"]),
                 action_description=f"Review {issue_label} for {resolved_sid or 'store/digital'} ({esc_rule}).",
+                submitter_role=validated_submitter_role,
+                source_type=source_type,
             )
             response["savedToSupabase"] = True
             response["supabaseIds"] = {
@@ -720,7 +810,49 @@ def predict_single_feedback(
         except SupabaseRLSBlockedError as exc:
             response["storageError"] = str(exc)
 
+    if auth_role == "customer":
+        return {
+            "customer_safe": True,
+            "confirmation_message": "Thank you for your feedback! Our store team has received your message and will review it shortly.",
+            "submitter_role": "customer",
+            "source_type": source_type,
+            "resolved_store_id": resolved_sid,
+            "resolved_region": resolved_region,
+            "savedToSupabase": response["savedToSupabase"],
+            "storageError": response["storageError"],
+            "supabaseIds": (
+                {"feedback_id": response["supabaseIds"]["feedback_id"]}
+                if response.get("supabaseIds")
+                else None
+            ),
+        }
+
     return response
+
+
+@app.get("/api/v1/auth/role")
+def get_auth_role(authorization: Optional[str] = Header(default=None)) -> dict:
+    """Return the verified user's role and optional department from JWT/profile."""
+    token, user = _require_authenticated_user(authorization)
+    role, dept = _resolve_authenticated_role(user, token)
+    return {"role": role, "department": dept}
+
+
+@app.get("/api/v1/taxonomy")
+def get_issue_taxonomy() -> dict:
+    """Return the full issue taxonomy with mapped UI departments."""
+    lookup = _load_taxonomy_lookup()
+    items = [
+        {
+            "issueTypeId": k,
+            "name": v["name"],
+            "description": v["description"],
+            "department": v["owner"],
+            "severityFloor": v["floor"].capitalize(),
+        }
+        for k, v in lookup.items()
+    ]
+    return {"items": items}
 
 
 @app.post("/api/v1/supabase/profile")

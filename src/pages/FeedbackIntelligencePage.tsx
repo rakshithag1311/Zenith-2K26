@@ -13,8 +13,10 @@ import {
   FeedbackChannel,
   FeedbackEntry,
   LanguageCode,
+  NavPageId,
   RegionId,
   Severity,
+  UserRole,
 } from '../types/intelligence';
 import { DeduplicationVisualizer } from '../components/ui/DeduplicationVisualizer';
 import { PolicyFlagNote, SeverityText } from '../components/ui/SeverityText';
@@ -23,6 +25,8 @@ import { TestMLPredictionPanel } from '../components/overview/TestMLPredictionPa
 
 interface FeedbackIntelligencePageProps {
   globalRegion: RegionId;
+  userRole?: UserRole;
+  onNavigate?: (page: NavPageId) => void;
 }
 
 const CHANNELS: ('All' | FeedbackChannel)[] = [
@@ -45,26 +49,30 @@ const SEVERITIES: ('All' | Severity)[] = ['All', 'Critical', 'High', 'Medium', '
 
 export function FeedbackIntelligencePage({
   globalRegion,
+  userRole = 'manager',
+  onNavigate,
 }: FeedbackIntelligencePageProps) {
   const { feedbackEntries: allEntries, deduplicatedClusters, bundleLoading } = useUserDashboard();
   const [search, setSearch] = useState('');
   const [channelFilter, setChannelFilter] = useState<'All' | FeedbackChannel>('All');
   const [languageFilter, setLanguageFilter] = useState<'All' | LanguageCode>('All');
   const [severityFilter, setSeverityFilter] = useState<'All' | Severity>('All');
-  const [dateFilter, setDateFilter] = useState<'all' | '2026-11-29' | '2026-11-28' | 'earlier'>('all');
+  const [dateFilter, setDateFilter] = useState<'all' | 'today' | '7d' | '30d'>('all');
   const [selectedEntry, setSelectedEntry] = useState<FeedbackEntry | null>(null);
   const [activeTab, setActiveTab] = useState<'stream' | 'dedup'>('stream');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const nowMs = Date.now();
+    const todayStr = new Date().toISOString().slice(0, 10);
     return allEntries.filter((entry) => {
       if (globalRegion !== 'all' && entry.region !== globalRegion) return false;
       if (channelFilter !== 'All' && entry.channel !== channelFilter) return false;
       if (languageFilter !== 'All' && entry.language !== languageFilter) return false;
       if (severityFilter !== 'All' && entry.severity !== severityFilter) return false;
-      if (dateFilter === '2026-11-29' && entry.date !== '2026-11-29') return false;
-      if (dateFilter === '2026-11-28' && entry.date !== '2026-11-28') return false;
-      if (dateFilter === 'earlier' && entry.date >= '2026-11-28') return false;
+      if (dateFilter === 'today' && entry.date !== todayStr) return false;
+      if (dateFilter === '7d' && nowMs - Date.parse(entry.timestamp || entry.date) > 7 * 86_400_000) return false;
+      if (dateFilter === '30d' && nowMs - Date.parse(entry.timestamp || entry.date) > 30 * 86_400_000) return false;
       if (!q) return true;
       return (
         entry.originalText.toLowerCase().includes(q) ||
@@ -93,10 +101,18 @@ export function FeedbackIntelligencePage({
     return map;
   }, [allEntries]);
 
+  if (userRole === 'customer') {
+    return (
+      <div className="space-y-6">
+        <TestMLPredictionPanel mode="customer" userRole="customer" onNavigate={onNavigate} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Live AI Feedback Analyzer */}
-      <TestMLPredictionPanel />
+      <TestMLPredictionPanel userRole={userRole} onNavigate={onNavigate} />
 
       {/* Mode Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DCE2C4] pb-4">
@@ -206,14 +222,14 @@ export function FeedbackIntelligencePage({
                   aria-label="Filter by date"
                   value={dateFilter}
                   onChange={(e) =>
-                    setDateFilter(e.target.value as 'all' | '2026-11-29' | '2026-11-28' | 'earlier')
+                    setDateFilter(e.target.value as 'all' | 'today' | '7d' | '30d')
                   }
                   className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
                 >
                   <option value="all" className="bg-[#FAF7EC]">All Dates</option>
-                  <option value="2026-11-29" className="bg-[#FAF7EC]">Today (Nov 29)</option>
-                  <option value="2026-11-28" className="bg-[#FAF7EC]">Yesterday (Nov 28)</option>
-                  <option value="earlier" className="bg-[#FAF7EC]">Nov 26 – Nov 27</option>
+                  <option value="today" className="bg-[#FAF7EC]">Today</option>
+                  <option value="7d" className="bg-[#FAF7EC]">Last 7 Days</option>
+                  <option value="30d" className="bg-[#FAF7EC]">Last 30 Days</option>
                 </select>
               </div>
             </div>

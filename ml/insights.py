@@ -26,6 +26,7 @@ CHANNEL_TO_UI = {
     "in_app": "App Ratings",
     "staff_shift_note": "Staff WhatsApp Notes",
     "call_centre_ticket": "Call Centre",
+    "call_centre": "Call Centre",
 }
 
 CHANNEL_COLORS = {

@@ -6,8 +6,8 @@ import {
   Search,
   ShieldAlert,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { useUserDashboard } from '../services/intelligenceService';
+import { useEffect, useMemo, useState } from 'react';
+import { fetchIssueTaxonomy, TaxonomyItem, useUserDashboard } from '../services/intelligenceService';
 import { DateRangeId, Department, IssueCategory, RegionId, Severity } from '../types/intelligence';
 import { SeverityText } from '../components/ui/SeverityText';
 import { SlideOverDrawer } from '../components/ui/SlideOverDrawer';
@@ -83,6 +83,13 @@ export function IssueExplorerPage({
   const [sortBy, setSortBy] = useState<SortField>('reports');
   const [sortAsc, setSortAsc] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<IssueCategory | null>(null);
+  const [showTaxonomy, setShowTaxonomy] = useState(false);
+  const [taxonomyItems, setTaxonomyItems] = useState<TaxonomyItem[]>([]);
+
+  useEffect(() => {
+    if (!showTaxonomy || taxonomyItems.length > 0) return;
+    fetchIssueTaxonomy().then(setTaxonomyItems);
+  }, [showTaxonomy, taxonomyItems.length]);
 
   // Build real problem categories directly from filtered Supabase feedbackEntries
   const issueCategories = useMemo<IssueCategory[]>(() => {
@@ -272,8 +279,15 @@ export function IssueExplorerPage({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span>
               Showing <strong className="font-mono tabular-nums text-[#303329]">{filteredIssues.length}</strong> of{' '}
-              <span className="font-mono tabular-nums">{issueCategories.length}</span> problem types
+              <span className="font-mono tabular-nums">{issueCategories.length}</span> active problem types
             </span>
+            <button
+              type="button"
+              onClick={() => setShowTaxonomy((prev) => !prev)}
+              className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-[#F1E8C7] hover:bg-[#DCE2C4] text-[#343D25] border border-[#DCE2C4] transition-colors cursor-pointer"
+            >
+              {showTaxonomy ? 'Hide Full Taxonomy' : 'View Full Taxonomy'}
+            </button>
             <span aria-hidden="true">·</span>
             <span>
               Total reports:{' '}
@@ -290,6 +304,37 @@ export function IssueExplorerPage({
           <span>Click any problem card to read sample messages and stores</span>
         </div>
       </section>
+
+      {showTaxonomy && (
+        <section className="surface-panel rounded-xl p-4 space-y-3">
+          <div>
+            <h3 className="text-xs font-bold text-[#303329]">
+              Full AI Issue Taxonomy ({taxonomyItems.length} Categories)
+            </h3>
+            <p className="text-[11px] text-[#5A604D]">
+              Reference list of all issue categories and their default department routing.
+            </p>
+          </div>
+          {taxonomyItems.length === 0 ? (
+            <p className="text-xs text-[#5A604D]">Loading taxonomy from backend...</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto pr-1">
+              {taxonomyItems.map((t) => (
+                <div key={t.issueTypeId} className="p-2.5 rounded-lg bg-[#F1E8C7]/45 border border-[#DCE2C4] text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-[#343D25]">{t.issueTypeId}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#DCE2C4]/70 text-[#303329]">
+                      {t.department}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-[#303329]">{t.name}</div>
+                  <div className="text-[11px] text-[#5A604D] line-clamp-2">{t.description}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Visual Problem Category Cards */}
       <section>

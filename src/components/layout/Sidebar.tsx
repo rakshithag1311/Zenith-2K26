@@ -5,6 +5,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Compass,
   FileBarChart2,
   GitPullRequest,
@@ -39,7 +40,8 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: NavPageId; label: string; description: string; Icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Overview', description: 'Store summary, quick AI analysis, and workflow', Icon: LayoutDashboard },
-  { id: 'feedback', label: 'Customer Feedback', description: 'Submit and browse reviews, app ratings, and staff notes', Icon: MessageSquareText },
+  { id: 'feedback', label: 'Customer Feedback', description: 'Submit and browse reviews, app ratings, and call transcripts', Icon: MessageSquareText },
+  { id: 'employee-feedback', label: 'Employee Feedback', description: 'Report store shift notes and operational issues', Icon: ClipboardList },
   { id: 'issues', label: 'Problem Categories', description: 'Explore store issues grouped by category and team', Icon: Compass },
   { id: 'emerging', label: 'Rising Problems', description: 'Spot sudden store problem spikes early', Icon: Radar },
   { id: 'regional', label: 'Store Reports', description: 'View weekly summaries across store regions', Icon: FileBarChart2 },

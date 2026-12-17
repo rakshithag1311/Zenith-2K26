@@ -1,12 +1,16 @@
 export type NavPageId =
   | 'overview'
   | 'feedback'
+  | 'employee-feedback'
   | 'issues'
   | 'emerging'
   | 'regional'
   | 'actions'
   | 'performance'
   | 'settings';
+
+export type UserRole = 'customer' | 'employee' | 'manager';
+export type SubmitterRole = 'customer' | 'employee' | 'imported';
 
 export type RegionId = 'all' | 'south' | 'west' | 'north' | 'east' | 'central';
 
@@ -54,6 +58,7 @@ export interface FeedbackEntry {
   timestamp: string;
   date: string; // YYYY-MM-DD
   channel: FeedbackChannel;
+  submitterRole?: SubmitterRole;
   storeId: string;
   storeName: string;
   region: Exclude<RegionId, 'all'>;
