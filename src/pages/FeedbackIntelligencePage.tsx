@@ -111,8 +111,8 @@ export function FeedbackIntelligencePage({
 
   return (
     <div className="space-y-6">
-      {/* Live AI Feedback Analyzer */}
-      <TestMLPredictionPanel userRole={userRole} onNavigate={onNavigate} />
+      {/* Customer-Facing Submission Form (Hides Internal AI Details) */}
+      <TestMLPredictionPanel mode="customer" userRole={userRole} onNavigate={onNavigate} />
 
       {/* Mode Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DCE2C4] pb-4">
@@ -319,6 +319,20 @@ export function FeedbackIntelligencePage({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-[11px] text-[#5A604D]">
+                      <span className="px-2 py-0.5 rounded-full bg-[#DCE2C4]/70 text-[#303329] font-sans font-semibold">
+                        {entry.submitterRole === 'employee'
+                          ? 'Employee'
+                          : entry.submitterRole === 'imported'
+                            ? 'Imported'
+                            : 'Customer'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#F1E8C7] border border-[#DCE2C4] text-[#343D25] font-sans font-semibold">
+                        {entry.issueCategory.toUpperCase().startsWith('UNCERTAIN')
+                          ? 'Needs Review'
+                          : entry.actionable
+                            ? 'Routed to Team'
+                            : 'Logged'}
+                      </span>
                       {entry.mergedIncidentId && (
                         <span className="text-[#343D25] font-semibold">Merged {entry.mergedIncidentId}</span>
                       )}

@@ -156,7 +156,8 @@ export function TestMLPredictionPanel({
   userRole = 'manager',
 }: TestMLPredictionPanelProps) {
   const isEmployeeMode = mode === 'employee';
-  const isCustomerUser = userRole === 'customer';
+  const isCustomerMode = mode === 'customer';
+  const isCustomerUser = userRole === 'customer' || isCustomerMode;
   const [text, setText] = useState('');
   const [channel, setChannel] = useState(isEmployeeMode ? 'staff_shift_note' : 'online_review');
   const [storeId, setStoreId] = useState('');
