@@ -159,8 +159,9 @@ export function TestMLPredictionPanel({
   const isCustomerMode = mode === 'customer';
   const isCustomerUser = userRole === 'customer' || isCustomerMode;
   const [text, setText] = useState('');
-  const [channel, setChannel] = useState(isEmployeeMode ? 'staff_shift_note' : 'online_review');
+  const [channel, setChannel] = useState(isEmployeeMode ? 'staff_shift_note' : isCustomerMode ? 'in_app' : 'online_review');
   const [storeId, setStoreId] = useState('');
+  const [rating, setRating] = useState<number | undefined>(undefined);
   const [isImported, setIsImported] = useState(false);
   const [loading, setLoading] = useState(false);
   const [csvStatus, setCsvStatus] = useState<string | null>(null);
@@ -186,6 +187,7 @@ export function TestMLPredictionPanel({
         submitter_role: isEmployeeMode ? 'employee' : isImported ? 'imported' : undefined,
         is_imported: isImported,
         store_id: selectedStore || undefined,
+        rating,
       });
       setResult(prediction);
       if (prediction.savedToSupabase) {
@@ -355,6 +357,27 @@ export function TestMLPredictionPanel({
               </select>
             </div>
 
+            {isCustomerUser && (
+              <div>
+                <label htmlFor="ml-rating-select" className="block text-[11px] font-medium text-[#5A604D] mb-1">
+                  Rating (Optional)
+                </label>
+                <select
+                  id="ml-rating-select"
+                  value={rating ?? ''}
+                  onChange={(e) => setRating(e.target.value ? Number(e.target.value) : undefined)}
+                  className="px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/70 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+                >
+                  <option value="">No rating</option>
+                  <option value="5">5 ★ · Excellent</option>
+                  <option value="4">4 ★ · Good</option>
+                  <option value="3">3 ★ · Okay</option>
+                  <option value="2">2 ★ · Poor</option>
+                  <option value="1">1 ★ · Very Poor</option>
+                </select>
+              </div>
+            )}
+
             {!isCustomerUser && (
               <>
                 <div>
@@ -462,6 +485,19 @@ export function TestMLPredictionPanel({
               {result.confirmation_message ??
                 'Thank you for your feedback! Our store team has received your message and will review it shortly.'}
             </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#5A604D]">
+              <span className="px-2 py-0.5 rounded-full bg-[#FAF7EC] border border-[#DCE2C4] font-medium text-[#303329]">
+                Submitted as: {result.submitter_role ?? 'customer'}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-[#FAF7EC] border border-[#DCE2C4] font-medium text-[#303329]">
+                Source: {result.source_type ?? 'in_app'}
+              </span>
+              {result.resolved_store_id && (
+                <span className="px-2 py-0.5 rounded-full bg-[#FAF7EC] border border-[#DCE2C4] font-mono text-[#343D25]">
+                  Store: {result.resolved_store_id}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -469,6 +505,19 @@ export function TestMLPredictionPanel({
       {/* Clean Beginner-Friendly Analysis Result (Authorized Employees & Managers) */}
       {result && !result.customer_safe && !isCustomerUser && sentiment && (
         <div className="pt-4 border-t border-[#DCE2C4] space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="px-2.5 py-0.5 rounded-full bg-[#DCE2C4]/75 text-[#303329] font-semibold">
+              Submitted as: {result.submitter_role ?? (isEmployeeMode ? 'employee' : 'customer')}
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full bg-[#F1E8C7] border border-[#DCE2C4] text-[#343D25] font-semibold">
+              Source: {result.source_type ?? channel}
+            </span>
+            {result.resolved_store_id && (
+              <span className="px-2.5 py-0.5 rounded-full bg-[#FAF7EC] border border-[#DCE2C4] font-mono text-[#343D25]">
+                Store: {result.resolved_store_id}
+              </span>
+            )}
+          </div>
           {result.is_low_confidence && (
             <div
               role="status"

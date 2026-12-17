@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { NavPageId, NotificationItem } from '../../types/intelligence';
+import { NavPageId, NotificationItem, UserRole } from '../../types/intelligence';
 import { SeverityText } from '../ui/SeverityText';
 
 interface SidebarProps {
@@ -34,6 +34,7 @@ interface SidebarProps {
   onMarkAllRead: () => void;
   userName: string;
   userEmail: string;
+  userRole?: UserRole;
   onOpenProfile: () => void;
   onLogout: () => void;
 }
@@ -64,10 +65,17 @@ export function Sidebar({
   onMarkAllRead,
   userName,
   userEmail,
+  userRole = 'manager',
   onOpenProfile,
   onLogout,
 }: SidebarProps) {
   const [notifOpen, setNotifOpen] = useState(false);
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (userRole === 'customer') return item.id === 'feedback';
+    if (userRole === 'employee') return item.id === 'employee-feedback' || item.id === 'actions';
+    return true;
+  });
 
   const initials = userName
     .split(' ')
@@ -127,7 +135,7 @@ export function Sidebar({
 
       {/* Navigation Links */}
       <nav className="flex-1 overflow-y-auto py-4 px-2.5 space-y-1" aria-label="Main navigation">
-        {NAV_ITEMS.map(({ id, label, description, Icon }) => {
+        {visibleNavItems.map(({ id, label, description, Icon }) => {
           const isActive = activePage === id;
           const countHint =
             id === 'emerging'

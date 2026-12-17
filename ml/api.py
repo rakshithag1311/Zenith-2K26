@@ -154,7 +154,11 @@ def _resolve_authenticated_role(user: Dict[str, Any], token: str) -> tuple[str, 
 
 
 def _normalize_source_and_role(req: PredictRequest, auth_role: Optional[str]) -> tuple[str, str, str]:
-    """Return (ml_channel, normalized_source_type, validated_submitter_role)."""
+    """Return (ml_channel, normalized_source_type, validated_submitter_role).
+
+    Never trusts client-supplied `submitter_role` strings; role is derived from the
+    verified authenticated user role (`auth_role`) or channel/import context.
+    """
     raw_src = (req.source_type or req.channel or "online_review").strip().lower()
     if raw_src in {"call_centre", "call_centre_ticket", "call_center"}:
         ml_channel = "call_centre_ticket"
@@ -169,9 +173,8 @@ def _normalize_source_and_role(req: PredictRequest, auth_role: Optional[str]) ->
         ml_channel = "online_review"
         source_type = "online_review"
 
-    req_role = (req.submitter_role or "").strip().lower()
     if auth_role == "customer":
-        # Customers cannot escalate their submitter_role via client payload.
+        # Customers cannot escalate their submitter_role or submit staff shift notes.
         if source_type == "staff_shift_note":
             ml_channel = "in_app"
             source_type = "in_app"
@@ -180,14 +183,16 @@ def _normalize_source_and_role(req: PredictRequest, auth_role: Optional[str]) ->
     if auth_role == "employee":
         return ml_channel, source_type, "employee"
 
-    # Manager or unauthenticated batch/preview
-    if req.is_imported or req_role in {"imported", "system", "system/imported"}:
-        return ml_channel, source_type, "imported"
-    if req_role == "employee" or source_type == "staff_shift_note":
-        return ml_channel, source_type, "employee"
-    if req_role == "customer" or source_type in {"in_app", "online_review"}:
+    if auth_role == "manager":
+        if req.is_imported:
+            return ml_channel, source_type, "imported"
+        if source_type == "staff_shift_note":
+            return ml_channel, source_type, "employee"
         return ml_channel, source_type, "customer"
-    return ml_channel, source_type, "imported" if source_type == "call_centre" else "customer"
+
+    # Unauthenticated / imported feedback without a logged-in submitter:
+    # preserve source_type and use 'imported' or 'unknown' rather than guessing.
+    return ml_channel, source_type, "imported" if req.is_imported else "unknown"
 
 
 def _require_authenticated_user(authorization: Optional[str]) -> tuple[str, Dict[str, Any]]:
@@ -478,6 +483,26 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
                 "timestamp": str(fb.get("created_at") or "").replace("T", " ")[:16],
                 "date": str(fb.get("created_at") or "")[:10],
                 "channel": r["channel"],
+                "submitterRole": str(
+                    fb.get("submitter_role")
+                    or (
+                        "employee"
+                        if str(fb.get("source") or "") == "staff_shift_note"
+                        else "imported"
+                        if str(fb.get("source") or "") in {"call_centre", "call_centre_ticket"}
+                        else "customer"
+                        if str(fb.get("source") or "") in {"online_review", "in_app"}
+                        else "unknown"
+                    )
+                ),
+                "sourceType": str(
+                    fb.get("source_type")
+                    or (
+                        "call_centre"
+                        if str(fb.get("source") or "") in {"call_centre", "call_centre_ticket"}
+                        else fb.get("source") or "online_review"
+                    )
+                ),
                 "storeId": sid,
                 "storeName": f"Store {sid}" if sid != "UNASSIGNED" else "Submitted Feedback",
                 "region": r["region"],

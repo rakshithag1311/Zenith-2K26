@@ -22,10 +22,11 @@ type AuthMode = 'login' | 'signup' | 'forgot';
 
 interface LoginPageProps {
   initialMode?: 'login' | 'signup';
+  portalRole?: 'employee' | 'manager';
   onBackToLanding?: () => void;
 }
 
-export function LoginPage({ initialMode = 'login', onBackToLanding }: LoginPageProps) {
+export function LoginPage({ initialMode = 'login', portalRole, onBackToLanding }: LoginPageProps) {
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -189,6 +190,16 @@ export function LoginPage({ initialMode = 'login', onBackToLanding }: LoginPageP
           transition={{ duration: 0.4 }}
           className="w-full max-w-md surface-dark-elevated rounded-2xl p-6 sm:p-8 space-y-5"
         >
+          {portalRole && (
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#343D25] border border-[#9CA764]/40 text-[#F1E8C7] text-xs font-semibold">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#9CA764]" />
+              <span>
+                {portalRole === 'employee'
+                  ? 'Employee Portal · Store Staff Login'
+                  : 'Manager Portal · Retail Intelligence Login'}
+              </span>
+            </div>
+          )}
           {/* Mode Switch Tabs */}
           {mode !== 'forgot' && (
             <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#20251C] border border-[#DCE2C4]/15">

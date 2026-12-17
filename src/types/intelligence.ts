@@ -10,7 +10,7 @@ export type NavPageId =
   | 'settings';
 
 export type UserRole = 'customer' | 'employee' | 'manager';
-export type SubmitterRole = 'customer' | 'employee' | 'imported';
+export type SubmitterRole = 'customer' | 'employee' | 'imported' | 'unknown';
 
 export type RegionId = 'all' | 'south' | 'west' | 'north' | 'east' | 'central';
 
@@ -59,6 +59,7 @@ export interface FeedbackEntry {
   date: string; // YYYY-MM-DD
   channel: FeedbackChannel;
   submitterRole?: SubmitterRole;
+  sourceType?: string;
   storeId: string;
   storeName: string;
   region: Exclude<RegionId, 'all'>;

@@ -54,8 +54,30 @@ export function EmployeeFeedbackPage({
     });
   }, [feedbackEntries, globalRegion, search]);
 
+  const totalSubmitted = employeeNotes.length;
+  const actionableSubmitted = employeeNotes.filter((n) => n.actionable).length;
+  const resolvedCount = employeeNotes.filter(
+    (n) => n.actionable && actionByStoreIssue.get(`${n.storeId}::${n.issueCategory}`) === 'Resolved'
+  ).length;
+
   return (
     <div className="space-y-6">
+      {/* Employee Dashboard Summary */}
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="surface-panel rounded-xl p-4">
+          <div className="text-xs text-[#5A604D]">Shift Notes Submitted</div>
+          <div className="text-2xl font-bold font-mono text-[#303329] mt-1">{totalSubmitted}</div>
+        </div>
+        <div className="surface-panel rounded-xl p-4">
+          <div className="text-xs text-[#5A604D]">Routed Actionable Issues</div>
+          <div className="text-2xl font-bold font-mono text-[#343D25] mt-1">{actionableSubmitted}</div>
+        </div>
+        <div className="surface-panel rounded-xl p-4">
+          <div className="text-xs text-[#5A604D]">Resolved Store Tasks</div>
+          <div className="text-2xl font-bold font-mono text-[#2E6F40] mt-1">{resolvedCount}</div>
+        </div>
+      </section>
+
       {/* Simple Employee Topic Guide */}
       <section className="surface-panel rounded-2xl p-5 space-y-3">
         <div className="flex items-start gap-3">

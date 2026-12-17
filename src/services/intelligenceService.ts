@@ -559,6 +559,21 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
       timestamp: createdAt.replace('T', ' ').slice(0, 16),
       date: createdAt.slice(0, 10),
       channel: r.channel,
+      submitterRole:
+        (fb.submitter_role as FeedbackEntry['submitterRole']) ||
+        (String(fb.source ?? '') === 'staff_shift_note'
+          ? 'employee'
+          : String(fb.source ?? '') === 'call_centre' ||
+              String(fb.source ?? '') === 'call_centre_ticket'
+            ? 'imported'
+            : String(fb.source ?? '') === 'online_review' || String(fb.source ?? '') === 'in_app'
+              ? 'customer'
+              : 'unknown'),
+      sourceType:
+        (fb.source_type as string) ||
+        (String(fb.source ?? '') === 'call_centre_ticket'
+          ? 'call_centre'
+          : String(fb.source ?? 'online_review')),
       storeId: sid,
       storeName: sid !== 'UNASSIGNED' ? `Store ${sid}` : 'Submitted Feedback',
       region: r.region,
@@ -1253,6 +1268,8 @@ export async function predictFeedbackLive(input: {
     const direct = await savePredictionToSupabaseDirect({
       feedback_text: input.text,
       source: input.channel ?? 'online_review',
+      submitter_role: prediction.submitter_role ?? input.submitter_role,
+      source_type: prediction.source_type ?? input.source_type,
       store_id: prediction.resolved_store_id ?? input.store_id ?? null,
       region: prediction.resolved_region ?? input.region ?? null,
       issue_type: issueLabel,

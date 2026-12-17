@@ -112,6 +112,8 @@ export interface RawSupabaseUserRecords {
 export interface DirectSavePredictionInput {
   feedback_text: string;
   source: string;
+  submitter_role?: string;
+  source_type?: string;
   store_id: string | null;
   region: string | null;
   issue_type: string;
@@ -149,17 +151,32 @@ export async function savePredictionToSupabaseDirect(
     return { savedToSupabase: false, storageError: 'Authentication session missing.', supabaseIds: null };
   }
 
-  const { data: fbRow, error: fbErr } = await client
+  const fbBase = {
+    user_id: userId,
+    feedback_text: input.feedback_text,
+    source: input.source,
+    store_id: input.store_id,
+    region: input.region,
+  };
+  let { data: fbRow, error: fbErr } = await client
     .from('feedback_records')
     .insert({
-      user_id: userId,
-      feedback_text: input.feedback_text,
-      source: input.source,
-      store_id: input.store_id,
-      region: input.region,
+      ...fbBase,
+      ...(input.submitter_role ? { submitter_role: input.submitter_role } : {}),
+      ...(input.source_type ? { source_type: input.source_type } : {}),
     })
     .select('*')
     .single();
+
+  if (
+    fbErr &&
+    (fbErr.message.toLowerCase().includes('submitter_role') ||
+      fbErr.message.toLowerCase().includes('source_type'))
+  ) {
+    const retryFb = await client.from('feedback_records').insert(fbBase).select('*').single();
+    fbRow = retryFb.data;
+    fbErr = retryFb.error;
+  }
 
   if (fbErr || !fbRow) {
     return {

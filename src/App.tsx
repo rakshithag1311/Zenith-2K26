@@ -1,6 +1,8 @@
 import type { Session } from '@supabase/supabase-js';
 import { CheckCircle2, Loader2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CustomerPublicFeedbackPage } from './components/auth/CustomerPublicFeedbackPage';
+import { EntryPortalPage } from './components/auth/EntryPortalPage';
 import { LoginPage } from './components/auth/LoginPage';
 import { ProfileModal } from './components/auth/ProfileModal';
 import { LandingPage } from './components/landing/LandingPage';
@@ -58,14 +60,23 @@ const REGION_NAMES: Record<RegionId, string> = {
   central: 'Central Region',
 };
 
-type UnauthRoute = 'landing' | 'login' | 'signup';
+type UnauthRoute =
+  | 'landing'
+  | 'portal'
+  | 'customer-feedback'
+  | 'employee-login'
+  | 'manager-login'
+  | 'login'
+  | 'signup';
 
 function readUnauthRouteFromLocation(): UnauthRoute {
   if (typeof window === 'undefined') return 'landing';
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase();
+  if (path === '/customer-feedback' || hash === '#/customer-feedback') return 'customer-feedback';
+  if (path === '/portal' || hash === '#/portal') return 'portal';
   if (path === '/signup' || hash === '#/signup') return 'signup';
-  if (path === '/login' || hash === '#/login') return 'login';
+  if (path === '/login' || hash === '#/login') return 'portal';
   return 'landing';
 }
 
@@ -184,6 +195,8 @@ export default function App() {
       setUserRole(role);
       if (role === 'customer') {
         setActivePage('feedback');
+      } else if (role === 'employee') {
+        setActivePage('employee-feedback');
       }
     });
     ensureUserProfile(session).then((prof) => {
@@ -261,17 +274,27 @@ export default function App() {
     void markOnboardingComplete(currentSessionUserId);
   }, [currentSessionUserId, isAlreadyOnboarded, currentMeta.onboarding_completed]);
 
-  const navigateToAuth = (mode: 'login' | 'signup' = 'login') => {
-    const nextPath = mode === 'signup' ? '/signup' : '/login';
-    window.history.pushState({}, '', nextPath);
-    setUnauthRoute(mode);
+  const navigateUnauth = (next: UnauthRoute) => {
+    const pathMap: Record<UnauthRoute, string> = {
+      landing: '/',
+      portal: '/portal',
+      'customer-feedback': '/customer-feedback',
+      'employee-login': '/login',
+      'manager-login': '/login',
+      login: '/login',
+      signup: '/signup',
+    };
+    window.history.pushState({}, '', pathMap[next]);
+    setUnauthRoute(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const navigateToAuth = (mode: 'login' | 'signup' = 'login') => {
+    navigateUnauth(mode === 'signup' ? 'signup' : 'portal');
+  };
+
   const navigateToLanding = () => {
-    window.history.pushState({}, '', '/');
-    setUnauthRoute('landing');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateUnauth('landing');
   };
 
   const handleLogout = async () => {
@@ -323,10 +346,30 @@ export default function App() {
     if (unauthRoute === 'landing') {
       return <LandingPage onNavigateAuth={navigateToAuth} />;
     }
+    if (unauthRoute === 'portal') {
+      return (
+        <EntryPortalPage
+          onSelectCustomer={() => navigateUnauth('customer-feedback')}
+          onSelectEmployee={() => navigateUnauth('employee-login')}
+          onSelectManager={() => navigateUnauth('manager-login')}
+          onBackToLanding={navigateToLanding}
+        />
+      );
+    }
+    if (unauthRoute === 'customer-feedback') {
+      return <CustomerPublicFeedbackPage onBackToPortal={() => navigateUnauth('portal')} />;
+    }
     return (
       <LoginPage
         initialMode={unauthRoute === 'signup' ? 'signup' : 'login'}
-        onBackToLanding={navigateToLanding}
+        portalRole={
+          unauthRoute === 'employee-login'
+            ? 'employee'
+            : unauthRoute === 'manager-login'
+              ? 'manager'
+              : undefined
+        }
+        onBackToLanding={() => navigateUnauth('portal')}
       />
     );
   }
@@ -609,6 +652,7 @@ export default function App() {
         notifications={notifications}
         userName={userName}
         userEmail={userEmail}
+        userRole={userRole}
         onOpenProfile={() => setProfileOpen(true)}
         onLogout={() => void handleLogout()}
         onMarkNotificationRead={(id) =>
