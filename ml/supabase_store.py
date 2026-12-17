@@ -129,6 +129,37 @@ def upsert_profile(access_token: str, user: Dict[str, Any]) -> Optional[Dict[str
     return res[0] if isinstance(res, list) and res else res
 
 
+def _insert_with_optional_user_id(
+    url: str,
+    anon_key: str,
+    access_token: str,
+    table: str,
+    payload: Dict[str, Any],
+    user_id: str,
+) -> Any:
+    """Insert a row including `user_id` for RLS, falling back if the table lacks `user_id`."""
+    try:
+        return _request_json(
+            f"{url}/rest/v1/{table}",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload={**payload, "user_id": user_id},
+            extra_headers={"Prefer": "return=representation"},
+        )
+    except SupabaseRLSBlockedError as exc:
+        if exc.status_code == 400 and "user_id" in str(exc).lower():
+            return _request_json(
+                f"{url}/rest/v1/{table}",
+                anon_key,
+                access_token=access_token,
+                method="POST",
+                payload=payload,
+                extra_headers={"Prefer": "return=representation"},
+            )
+        raise
+
+
 def save_feedback_prediction_and_action(
     access_token: str,
     user_id: str,
@@ -172,24 +203,14 @@ def save_feedback_prediction_and_action(
         "confidence": confidence,
     }
     try:
-        pred_rows = _request_json(
-            f"{url}/rest/v1/ml_predictions",
-            anon_key,
-            access_token=access_token,
-            method="POST",
-            payload=pred_payload,
-            extra_headers={"Prefer": "return=representation"},
+        pred_rows = _insert_with_optional_user_id(
+            url, anon_key, access_token, "ml_predictions", pred_payload, user_id
         )
     except SupabaseRLSBlockedError as exc:
         if exc.status_code == 400 and "invalid input syntax for type integer" in str(exc).lower():
             pred_payload["actionable"] = int(actionable)
-            pred_rows = _request_json(
-                f"{url}/rest/v1/ml_predictions",
-                anon_key,
-                access_token=access_token,
-                method="POST",
-                payload=pred_payload,
-                extra_headers={"Prefer": "return=representation"},
+            pred_rows = _insert_with_optional_user_id(
+                url, anon_key, access_token, "ml_predictions", pred_payload, user_id
             )
         else:
             raise
@@ -220,18 +241,18 @@ def save_feedback_prediction_and_action(
                 break
 
         if action_row is None:
-            act_rows = _request_json(
-                f"{url}/rest/v1/action_items",
+            act_rows = _insert_with_optional_user_id(
+                url,
                 anon_key,
-                access_token=access_token,
-                method="POST",
-                payload={
+                access_token,
+                "action_items",
+                {
                     "prediction_id": prediction_id,
                     "action_description": action_description,
                     "assigned_department": department,
                     "status": "Pending",
                 },
-                extra_headers={"Prefer": "return=representation"},
+                user_id,
             )
             action_row = act_rows[0] if isinstance(act_rows, list) and act_rows else act_rows
 
