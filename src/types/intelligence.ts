@@ -92,6 +92,9 @@ export interface IssueCategory {
     date: string;
   }[];
   policyMandatoryHigh?: boolean;
+  severityBreakdown?: Record<Severity, number>;
+  actionableCount?: number;
+  nonActionableCount?: number;
 }
 
 export interface EmergingAlert {
@@ -122,6 +125,7 @@ export interface EmergingAlert {
   }[];
   mergedIncidentId?: string;
   routedActionId?: string;
+  hasHistoricalBaseline?: boolean;
 }
 
 export interface DeduplicatedCluster {
@@ -171,6 +175,8 @@ export interface ActionItem {
   evidenceSummary: string[];
   recommendedAction: string;
   reviewedBy?: string;
+  resolutionNotes?: string;
+  isManual?: boolean;
 }
 
 export interface RegionalTopIssue {

@@ -57,11 +57,11 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
   const [deptMapping, setDeptMapping] = useState<
     { functionName: Department; lead: string; slaHours: number; categoriesCount: number }[]
   >([
-    { functionName: 'Store Operations', lead: 'Karthik Subramanian', slaHours: 4, categoriesCount: 9 },
-    { functionName: 'Supply Chain', lead: 'Siddharth Joshi', slaHours: 12, categoriesCount: 6 },
-    { functionName: 'Merchandising', lead: 'Meera Kulkarni', slaHours: 8, categoriesCount: 4 },
-    { functionName: 'Digital', lead: 'Vikramaditya Rao', slaHours: 4, categoriesCount: 5 },
-    { functionName: 'HR', lead: 'Priya Malhotra', slaHours: 6, categoriesCount: 4 },
+    { functionName: 'Store Operations', lead: 'Store Operations Lead', slaHours: 4, categoriesCount: 9 },
+    { functionName: 'Supply Chain', lead: 'Supply Chain Lead', slaHours: 12, categoriesCount: 6 },
+    { functionName: 'Merchandising', lead: 'Merchandising Lead', slaHours: 8, categoriesCount: 4 },
+    { functionName: 'Digital', lead: 'Digital Lead', slaHours: 4, categoriesCount: 5 },
+    { functionName: 'HR', lead: 'HR Lead', slaHours: 6, categoriesCount: 4 },
   ]);
 
   const filteredStores = storeMapNodes.filter(

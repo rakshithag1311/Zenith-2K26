@@ -342,6 +342,7 @@ export interface ActionItemPatch {
   status?: ActionStatus;
   assigned_department?: string;
   assigned_to?: string;
+  resolution_notes?: string;
 }
 
 /**
@@ -386,20 +387,28 @@ export async function updateSupabaseActionStatus(
   const directPatch: Record<string, unknown> = {};
   if (patch.status !== undefined) directPatch.status = patch.status;
   if (patch.assigned_department !== undefined) directPatch.assigned_department = patch.assigned_department;
-  if (patch.assigned_to !== undefined) {
+  if (patch.assigned_to !== undefined || patch.resolution_notes !== undefined) {
     const { data: existing } = await supabase
       .from('action_items')
       .select('action_description')
       .eq('id', actionId)
       .maybeSingle();
-    const baseDesc = String(existing?.action_description ?? '')
-      .replace(/\s*\[Assigned:\s*[^\]]+\]\s*/g, ' ')
-      .trim();
-    const cleanOwner = patch.assigned_to.trim();
-    directPatch.action_description =
-      cleanOwner && cleanOwner.toLowerCase() !== 'unassigned'
-        ? `${baseDesc} [Assigned: ${cleanOwner}]`.trim()
-        : baseDesc;
+    let desc = String(existing?.action_description ?? '');
+    if (patch.assigned_to !== undefined) {
+      desc = desc.replace(/\s*\[Assigned:\s*[^\]]+\]\s*/g, ' ').trim();
+      const cleanOwner = patch.assigned_to.trim();
+      if (cleanOwner && cleanOwner.toLowerCase() !== 'unassigned') {
+        desc = `${desc} [Assigned: ${cleanOwner}]`.trim();
+      }
+    }
+    if (patch.resolution_notes !== undefined) {
+      desc = desc.replace(/\s*\[Notes:\s*[^\]]+\]\s*/g, ' ').trim();
+      const cleanNotes = patch.resolution_notes.trim();
+      if (cleanNotes) {
+        desc = `${desc} [Notes: ${cleanNotes}]`.trim();
+      }
+    }
+    directPatch.action_description = desc;
   }
 
   const { error } = await supabase
@@ -411,4 +420,32 @@ export async function updateSupabaseActionStatus(
     return { ok: false, error: `action_items direct update error: ${error.message}` };
   }
   return { ok: true, error: null };
+}
+
+export async function createManualTaskInSupabase(input: {
+  title: string;
+  description: string;
+  storeId: string;
+  region: string;
+  department: string;
+  severity: string;
+  assignedOwner?: string;
+}): Promise<{ ok: boolean; error: string | null }> {
+  const cleanOwner = (input.assignedOwner ?? '').trim();
+  const ownerTag =
+    cleanOwner && cleanOwner.toLowerCase() !== 'unassigned' ? ` [Assigned: ${cleanOwner}]` : '';
+  const desc = `[Manual Task] ${input.description.trim()}${ownerTag}`;
+
+  return savePredictionToSupabaseDirect({
+    feedback_text: `[Manual Task] ${input.title.trim()} — ${input.description.trim()}`,
+    source: 'manual_manager_task',
+    store_id: input.storeId.trim() || null,
+    region: input.region,
+    issue_type: `MANUAL: ${input.title.trim()}`,
+    severity: input.severity,
+    actionable: 1,
+    department: input.department,
+    confidence: 1.0,
+    action_description: desc,
+  }).then((res) => ({ ok: res.savedToSupabase, error: res.storageError }));
 }

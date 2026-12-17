@@ -79,6 +79,7 @@ class ActionPatchRequest(BaseModel):
     status: Optional[str] = None
     assigned_department: Optional[str] = None
     assigned_to: Optional[str] = None
+    resolution_notes: Optional[str] = None
 
 
 @lru_cache(maxsize=1)
@@ -756,6 +757,7 @@ def patch_supabase_action(
             status=req.status,
             assigned_department=req.assigned_department,
             assigned_to=req.assigned_to,
+            resolution_notes=req.resolution_notes,
         )
         return {"status": "ok", "action_item": updated}
     except SupabaseRLSBlockedError as exc:

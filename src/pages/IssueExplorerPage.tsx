@@ -8,14 +8,23 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useUserDashboard } from '../services/intelligenceService';
-import { Department, IssueCategory, Severity } from '../types/intelligence';
+import { DateRangeId, Department, IssueCategory, RegionId, Severity } from '../types/intelligence';
 import { SeverityText } from '../components/ui/SeverityText';
 import { SlideOverDrawer } from '../components/ui/SlideOverDrawer';
 
 interface IssueExplorerPageProps {
+  globalRegion?: RegionId;
+  dateRange?: DateRangeId;
   onRouteIssueToAction: (issue: IssueCategory) => void;
   onNavigateOverview?: () => void;
 }
+
+const DATE_RANGE_DAYS: Record<DateRangeId, number> = {
+  '7d': 7,
+  '14d': 14,
+  '30d': 30,
+  qtr: 91,
+};
 
 const DEPARTMENTS: ('All' | Department)[] = [
   'All',
@@ -62,13 +71,112 @@ function MiniSparkline({ points, positiveBad }: { points: number[]; positiveBad:
   );
 }
 
-export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: IssueExplorerPageProps) {
-  const { issueCategories, bundleLoading } = useUserDashboard();
+export function IssueExplorerPage({
+  globalRegion = 'all',
+  dateRange = '7d',
+  onRouteIssueToAction,
+  onNavigateOverview,
+}: IssueExplorerPageProps) {
+  const { feedbackEntries, bundleLoading } = useUserDashboard();
   const [department, setDepartment] = useState<'All' | Department>('All');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortField>('reports');
   const [sortAsc, setSortAsc] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<IssueCategory | null>(null);
+
+  // Build real problem categories directly from filtered Supabase feedbackEntries
+  const issueCategories = useMemo<IssueCategory[]>(() => {
+    const days = DATE_RANGE_DAYS[dateRange] ?? 7;
+    const nowMs = Date.now();
+    const dayMs = 86_400_000;
+    const cutoffMs = nowMs - days * dayMs;
+    const prevCutoffMs = nowMs - days * 2 * dayMs;
+
+    const regionScoped = feedbackEntries.filter((e) => {
+      if (globalRegion !== 'all' && e.region !== globalRegion) return false;
+      const cat = e.issueCategory.toUpperCase();
+      if (cat.startsWith('NI01') || cat.startsWith('NI02') || cat.startsWith('NI03')) return false;
+      if (cat.startsWith('UNCERTAIN') || cat.startsWith('MANUAL:') || e.originalText.startsWith('[Manual Task]')) {
+        return false;
+      }
+      return true;
+    });
+
+    const curScoped = regionScoped.filter((e) => {
+      const ts = Date.parse(e.timestamp.replace(' ', 'T') + 'Z');
+      return Number.isNaN(ts) || ts >= cutoffMs;
+    });
+
+    const byCat = new Map<string, typeof curScoped>();
+    for (const entry of curScoped) {
+      const list = byCat.get(entry.issueCategory) ?? [];
+      list.push(entry);
+      byCat.set(entry.issueCategory, list);
+    }
+
+    return Array.from(byCat.entries()).map(([issueLabel, rows]) => {
+      const colonIdx = issueLabel.indexOf(':');
+      const issueCode = colonIdx >= 0 ? issueLabel.slice(0, colonIdx).trim() : issueLabel;
+      const issueName = colonIdx >= 0 ? issueLabel.slice(colonIdx + 1).trim() : issueLabel;
+      const maxSev = rows.reduce<Severity>(
+        (best, r) => (SEVERITY_RANK[r.severity] > SEVERITY_RANK[best] ? r.severity : best),
+        'Low'
+      );
+      const sevBreakdown: Record<Severity, number> = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+      rows.forEach((r) => {
+        sevBreakdown[r.severity] = (sevBreakdown[r.severity] ?? 0) + 1;
+      });
+      const storesSet = Array.from(
+        new Set(rows.map((r) => r.storeId).filter((s) => s && s !== 'UNASSIGNED'))
+      ).sort();
+      const actCount = rows.filter((r) => r.actionable).length;
+      const nonActCount = rows.length - actCount;
+      const actPct = Math.round((actCount / rows.length) * 100);
+
+      const prevRows = regionScoped.filter((e) => {
+        if (e.issueCategory !== issueLabel) return false;
+        const ts = Date.parse(e.timestamp.replace(' ', 'T') + 'Z');
+        return !Number.isNaN(ts) && ts >= prevCutoffMs && ts < cutoffMs;
+      });
+      const trendPct =
+        prevRows.length > 0 ? Math.round(((rows.length - prevRows.length) / prevRows.length) * 100) : 0;
+
+      const sparkline = [3, 2, 1, 0].map((wBack) => {
+        const wEnd = nowMs - wBack * 7 * dayMs;
+        const wStart = wEnd - 7 * dayMs;
+        return regionScoped.filter((e) => {
+          if (e.issueCategory !== issueLabel) return false;
+          const ts = Date.parse(e.timestamp.replace(' ', 'T') + 'Z');
+          return !Number.isNaN(ts) && ts >= wStart && ts < wEnd;
+        }).length;
+      });
+
+      return {
+        id: issueCode,
+        name: issueName || issueLabel,
+        department: rows[0].department,
+        reports: rows.length,
+        previousReports: prevRows.length,
+        affectedStores: storesSet.length,
+        severity: maxSev,
+        actionabilityPct: actPct,
+        weeklyTrendPct: trendPct,
+        sparkline,
+        description: issueLabel,
+        sampleStoreIds: storesSet.slice(0, 6),
+        evidenceQuotes: rows.slice(0, 5).map((r) => ({
+          storeId: r.storeId,
+          channel: r.channel,
+          quote: r.originalText,
+          date: r.date,
+        })),
+        policyMandatoryHigh: maxSev === 'High' || maxSev === 'Critical',
+        severityBreakdown: sevBreakdown,
+        actionableCount: actCount,
+        nonActionableCount: nonActCount,
+      };
+    });
+  }, [feedbackEntries, globalRegion, dateRange]);
 
   const toggleSort = (field: SortField) => {
     if (sortBy === field) {
@@ -281,22 +389,32 @@ export function IssueExplorerPage({ onRouteIssueToAction, onNavigateOverview }: 
                         </div>
                       </div>
                       <div>
-                        <div className="text-[11px] text-[#5A604D]">Weekly Change</div>
-                        <div
-                          className={`inline-flex items-center gap-0.5 font-mono tabular-nums font-semibold mt-0.5 ${
-                            isRising ? 'text-[#B83B33]' : 'text-[#2E6F40]'
-                          }`}
-                        >
-                          {isRising ? (
-                            <ArrowUpRight className="w-3.5 h-3.5" />
-                          ) : (
-                            <ArrowDownRight className="w-3.5 h-3.5" />
-                          )}
-                          {isRising ? '+' : ''}
-                          {issue.weeklyTrendPct.toFixed(1)}%
+                        <div className="text-[11px] text-[#5A604D]">Actionable</div>
+                        <div className="font-mono tabular-nums font-semibold text-[#2E6F40] mt-0.5">
+                          {issue.actionableCount ?? 0} / {issue.reports}
                         </div>
                       </div>
                     </div>
+
+                    {issue.severityBreakdown && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                        {(['Critical', 'High', 'Medium', 'Low'] as Severity[]).map((sev) => {
+                          const cnt = issue.severityBreakdown?.[sev] ?? 0;
+                          if (cnt === 0) return null;
+                          return (
+                            <span
+                              key={sev}
+                              className="px-1.5 py-0.5 rounded bg-[#F1E8C7] border border-[#DCE2C4] text-[#303329]"
+                            >
+                              {sev}: {cnt}
+                            </span>
+                          );
+                        })}
+                        <span className="px-1.5 py-0.5 rounded bg-[#DCE2C4]/50 text-[#5A604D]">
+                          Non-actionable: {issue.nonActionableCount ?? 0}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <MiniSparkline points={issue.sparkline} positiveBad={isRising} />

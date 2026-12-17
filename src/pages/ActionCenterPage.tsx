@@ -7,8 +7,10 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   Users,
+  Wrench,
 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
 import {
@@ -21,66 +23,6 @@ import {
 import { ActionStatusText, PolicyFlagNote, SeverityText } from '../components/ui/SeverityText';
 import { SlideOverDrawer } from '../components/ui/SlideOverDrawer';
 
-const OWNER_ROSTER: Record<Department, string[]> = {
-  'Store Operations': ['Karthik Subramanian', 'Nikhil Verma', 'Divya Nair'],
-  'Supply Chain': ['Siddharth Joshi', 'Rohan Kapoor'],
-  Merchandising: ['Meera Kulkarni', 'Anjali Menon'],
-  Digital: ['Vikramaditya Rao', 'Pooja Iyer'],
-  HR: ['Priya Malhotra', 'Arjun Rao'],
-};
-
-const TEAM_DIRECTORY: {
-  department: Department;
-  lead: string;
-  replyTarget: string;
-  handles: string;
-}[] = [
-  {
-    department: 'Store Operations',
-    lead: 'Karthik Subramanian',
-    replyTarget: '4 hrs',
-    handles: 'Freezers, queues, store cleanliness',
-  },
-  {
-    department: 'Supply Chain',
-    lead: 'Siddharth Joshi',
-    replyTarget: '12 hrs',
-    handles: 'Stockouts, deliveries, expired items',
-  },
-  {
-    department: 'Merchandising',
-    lead: 'Meera Kulkarni',
-    replyTarget: '8 hrs',
-    handles: 'Pricing, shelf tags, product labels',
-  },
-  {
-    department: 'Digital',
-    lead: 'Vikramaditya Rao',
-    replyTarget: '4 hrs',
-    handles: 'POS billing, UPI, receipt printers',
-  },
-  {
-    department: 'HR',
-    lead: 'Priya Malhotra',
-    replyTarget: '6 hrs',
-    handles: 'Staff conduct, shift coverage',
-  },
-];
-
-interface ActionCenterPageProps {
-  globalRegion: RegionId;
-  items: ActionItem[];
-  loading?: boolean;
-  onAssignOwner: (id: string, owner: string) => void;
-  onEscalate: (id: string) => void;
-  onMarkReviewed: (id: string) => void;
-  onUpdateStatus: (id: string, status: ActionStatus) => void;
-  onCreateTask?: (task: Omit<ActionItem, 'id' | 'createdAt' | 'updatedAt'>) => void;
-  onNavigateOverview?: () => void;
-}
-
-const ALL_STATUSES: ActionStatus[] = ['Pending', 'In Progress', 'Resolved'];
-
 const DEPARTMENTS_ONLY: Department[] = [
   'Store Operations',
   'Supply Chain',
@@ -89,25 +31,48 @@ const DEPARTMENTS_ONLY: Department[] = [
   'HR',
 ];
 
-const DEPARTMENTS: ('All' | Department)[] = [
-  'All',
-  'Store Operations',
-  'Supply Chain',
-  'Merchandising',
-  'Digital',
-  'HR',
-];
+const DEPARTMENT_DESCRIPTIONS: Record<Department, string> = {
+  'Store Operations': 'Queues, freezers, equipment, cleanliness, safety',
+  'Supply Chain': 'Stockouts, freshness, delivery delays, missing items',
+  Merchandising: 'Shelf pricing, promotions, labels, product range',
+  Digital: 'UPI/card payments, app crashes, refunds, loyalty points',
+  HR: 'Floor staffing, staff conduct, shift support',
+};
 
+interface ActionCenterPageProps {
+  globalRegion: RegionId;
+  items: ActionItem[];
+  loading?: boolean;
+  userName?: string;
+  onAssignOwner: (id: string, owner: string) => void;
+  onEscalate: (id: string) => void;
+  onUpdateStatus: (id: string, status: ActionStatus) => void;
+  onSaveNotes?: (id: string, notes: string) => void;
+  onCreateTask?: (task: {
+    title: string;
+    description: string;
+    storeId: string;
+    region: Exclude<RegionId, 'all'>;
+    department: Department;
+    severity: Severity;
+    assignedOwner: string;
+  }) => void;
+  onNavigateOverview?: () => void;
+}
+
+const ALL_STATUSES: ActionStatus[] = ['Pending', 'In Progress', 'Resolved'];
+const DEPARTMENTS: ('All' | Department)[] = ['All', ...DEPARTMENTS_ONLY];
 const SEVERITIES: ('All' | Severity)[] = ['All', 'Critical', 'High', 'Medium', 'Low'];
 
 export function ActionCenterPage({
   globalRegion,
   items,
   loading = false,
+  userName = 'Store Manager',
   onAssignOwner,
   onEscalate,
-  onMarkReviewed,
   onUpdateStatus,
+  onSaveNotes,
   onCreateTask,
   onNavigateOverview,
 }: ActionCenterPageProps) {
@@ -117,19 +82,36 @@ export function ActionCenterPage({
   const [severityFilter, setSeverityFilter] = useState<'All' | Severity>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [assigneeDrafts, setAssigneeDrafts] = useState<Record<string, string>>({});
+  const [notesDraft, setNotesDraft] = useState('');
+
+  // Manual Store Task Drawer State
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
-  const [newStoreId, setNewStoreId] = useState('ST-BLR-01');
+  const [newDescription, setNewDescription] = useState('');
+  const [newStoreId, setNewStoreId] = useState('');
   const [newRegion, setNewRegion] = useState<Exclude<RegionId, 'all'>>('south');
   const [newDepartment, setNewDepartment] = useState<Department>('Store Operations');
   const [newSeverity, setNewSeverity] = useState<Severity>('High');
-  const [newNextStep, setNewNextStep] = useState('');
+  const [newAssignee, setNewAssignee] = useState('');
 
   const effectiveDeptFilter: 'All' | Department =
     userRoleScope === 'manager' ? deptFilter : userRoleScope;
   const isAuthorisedManager = userRoleScope === 'manager';
 
   const selectedItem = items.find((i) => i.id === selectedId) ?? null;
+
+  const knownAssignees = useMemo(() => {
+    const set = new Set<string>();
+    if (userName.trim()) set.add(userName.trim());
+    items.forEach((i) => {
+      if (i.assignedOwner && i.assignedOwner !== 'Unassigned') {
+        set.add(i.assignedOwner);
+      }
+    });
+    return Array.from(set);
+  }, [items, userName]);
 
   const regionItems = useMemo(() => {
     return items.filter((item) => {
@@ -177,6 +159,7 @@ export function ActionCenterPage({
     const open = regionItems.filter((i) => i.status !== 'Resolved' && i.status !== 'Rejected');
     const urgent = open.filter((i) => i.severity === 'Critical' || i.severity === 'High');
     const unassigned = open.filter((i) => i.assignedOwner === 'Unassigned');
+    const inProgress = regionItems.filter((i) => i.status === 'In Progress');
     const resolved = regionItems.filter((i) => i.status === 'Resolved');
     const byDept: Record<string, number> = {};
     open.forEach((i) => {
@@ -186,44 +169,40 @@ export function ActionCenterPage({
       openCount: open.length,
       urgentCount: urgent.length,
       unassignedCount: unassigned.length,
+      inProgressCount: inProgress.length,
       resolvedCount: resolved.length,
       byDept,
     };
   }, [regionItems]);
 
+  const handleOpenDrawer = (item: ActionItem) => {
+    setSelectedId(item.id);
+    setNotesDraft(item.resolutionNotes ?? '');
+  };
+
   const handleCreateSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!onCreateTask || !newTitle.trim()) return;
-    const defaultOwner = OWNER_ROSTER[newDepartment]?.[0] ?? 'Unassigned';
     onCreateTask({
-      issueTitle: newTitle.trim(),
-      description: `Created in Take Action for ${newStoreId}.`,
-      storeId: newStoreId.trim() || 'ST-BLR-01',
-      storeName: `Store ${newStoreId.trim() || 'ST-BLR-01'}`,
+      title: newTitle.trim(),
+      description: newDescription.trim() || newTitle.trim(),
+      storeId: newStoreId.trim() || 'STORE',
       region: newRegion,
-      severity: newSeverity,
       department: newDepartment,
-      assignedOwner: defaultOwner,
-      escalationStatus:
-        newSeverity === 'Critical' || newSeverity === 'High' ? 'Escalated' : 'Standard Queue',
-      status: 'New',
-      confidence: 100,
-      verified: true,
-      policyFlag: null,
-      evidenceCount: 1,
-      evidenceSummary: [`Manager task created for ${newStoreId}: "${newTitle.trim()}"`],
-      recommendedAction:
-        newNextStep.trim() || `Review and fix with the ${newDepartment} team within target reply time.`,
+      severity: newSeverity,
+      assignedOwner: newAssignee.trim() || 'Unassigned',
     });
     setNewTitle('');
-    setNewNextStep('');
+    setNewDescription('');
+    setNewStoreId('');
+    setNewAssignee('');
     setCreateOpen(false);
   };
 
   return (
     <div className="space-y-6">
-      {/* 1. Live Action Summary Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* A. Task Summary (5 Key Metrics) */}
+      <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         <button
           type="button"
           onClick={() => {
@@ -239,7 +218,7 @@ export function ActionCenterPage({
           <div className="text-2xl font-bold font-mono tabular-nums text-[#303329] mt-2">
             {summary.openCount}
           </div>
-          <div className="text-[11px] text-[#5A604D] mt-1">Waiting to be finished</div>
+          <div className="text-[11px] text-[#5A604D] mt-1">Pending + In Progress</div>
         </button>
 
         <button
@@ -257,19 +236,34 @@ export function ActionCenterPage({
           <div className="text-2xl font-bold font-mono tabular-nums text-[#B83B33] mt-2">
             {summary.urgentCount}
           </div>
-          <div className="text-[11px] text-[#5A604D] mt-1">Critical or High priority</div>
+          <div className="text-[11px] text-[#5A604D] mt-1">High or Critical priority</div>
         </button>
 
         <div className="surface-panel rounded-xl p-4">
           <div className="flex items-center justify-between text-xs text-[#5A604D]">
-            <span>Needs an Owner</span>
+            <span>Unassigned</span>
             <Users className="w-4 h-4 text-[#B86A1B]" />
           </div>
           <div className="text-2xl font-bold font-mono tabular-nums text-[#B86A1B] mt-2">
             {summary.unassignedCount}
           </div>
-          <div className="text-[11px] text-[#5A604D] mt-1">Not assigned to anyone yet</div>
+          <div className="text-[11px] text-[#5A604D] mt-1">Needs an employee</div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'In Progress' ? 'All' : 'In Progress')}
+          className="surface-panel rounded-xl p-4 text-left hover:border-[#9CA764] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-[#5A604D]">
+            <span>In Progress</span>
+            <Wrench className="w-4 h-4 text-[#343D25]" />
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-[#343D25] mt-2">
+            {summary.inProgressCount}
+          </div>
+          <div className="text-[11px] text-[#5A604D] mt-1">Currently being fixed</div>
+        </button>
 
         <button
           type="button"
@@ -277,30 +271,30 @@ export function ActionCenterPage({
           className="surface-panel rounded-xl p-4 text-left hover:border-[#9CA764] transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-[#5A604D]">
-            <span>Fixed Tasks</span>
+            <span>Resolved</span>
             <CheckCircle2 className="w-4 h-4 text-[#2E6F40]" />
           </div>
           <div className="text-2xl font-bold font-mono tabular-nums text-[#2E6F40] mt-2">
             {summary.resolvedCount}
           </div>
-          <div className="text-[11px] text-[#5A604D] mt-1">Marked as resolved</div>
+          <div className="text-[11px] text-[#5A604D] mt-1">Completed tasks</div>
         </button>
       </section>
 
-      {/* 2. Department Action Inbox & Role-Based Access Switcher */}
+      {/* B. Department Action Inbox & Permissions */}
       <section className="surface-panel rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-[#303329]">Department Action Inbox</h2>
             <p className="text-xs text-[#5A604D]">
               {isAuthorisedManager
-                ? 'Choose a department inbox below to view its routed issues and assign staff.'
-                : `Scoped view: showing only issues assigned to ${userRoleScope}.`}
+                ? 'Select a department inbox to view its assigned tasks, or create a manual store task.'
+                : `Department view: showing only tasks routed to ${userRoleScope}.`}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <label className="inline-flex items-center gap-2 text-xs text-[#5A604D]">
-              <span>Access View:</span>
+              <span>Role View:</span>
               <select
                 aria-label="Select department access role"
                 value={userRoleScope}
@@ -314,7 +308,7 @@ export function ActionCenterPage({
                 <option value="manager">Store Manager (All Departments)</option>
                 {DEPARTMENTS_ONLY.map((d) => (
                   <option key={d} value={d}>
-                    {d} Team Only
+                    {d} Department Only
                   </option>
                 ))}
               </select>
@@ -333,15 +327,15 @@ export function ActionCenterPage({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {TEAM_DIRECTORY.filter((team) => isAuthorisedManager || team.department === userRoleScope).map((team) => {
-            const isSelected = effectiveDeptFilter === team.department;
-            const openForTeam = summary.byDept[team.department] ?? 0;
+          {DEPARTMENTS_ONLY.filter((d) => isAuthorisedManager || d === userRoleScope).map((dept) => {
+            const isSelected = effectiveDeptFilter === dept;
+            const openForDept = summary.byDept[dept] ?? 0;
             return (
               <button
-                key={team.department}
+                key={dept}
                 type="button"
                 disabled={!isAuthorisedManager}
-                onClick={() => setDeptFilter(isSelected ? 'All' : team.department)}
+                onClick={() => setDeptFilter(isSelected ? 'All' : dept)}
                 className={`text-left rounded-xl p-3.5 border transition-colors flex flex-col justify-between gap-2 ${
                   isAuthorisedManager ? 'cursor-pointer' : 'cursor-default'
                 } ${
@@ -352,18 +346,14 @@ export function ActionCenterPage({
               >
                 <div>
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-[#303329]">{team.department}</span>
-                    <span className="text-[10px] font-mono font-semibold text-[#343D25] bg-[#FAF7EC] border border-[#DCE2C4] px-1.5 py-0.5 rounded">
-                      {team.replyTarget}
+                    <span className="text-xs font-bold text-[#303329]">{dept}</span>
+                    <span className="text-[11px] font-mono font-semibold text-[#343D25] bg-[#FAF7EC] border border-[#DCE2C4] px-1.5 py-0.5 rounded">
+                      {openForDept} open
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#5A604D] mt-1 leading-snug">{team.handles}</p>
-                </div>
-                <div className="pt-2 border-t border-[#DCE2C4] flex items-center justify-between text-[11px]">
-                  <span className="text-[#5A604D] truncate">{team.lead}</span>
-                  <span className="font-mono font-semibold text-[#303329] shrink-0">
-                    {openForTeam} open
-                  </span>
+                  <p className="text-[11px] text-[#5A604D] mt-1.5 leading-snug">
+                    {DEPARTMENT_DESCRIPTIONS[dept]}
+                  </p>
                 </div>
               </button>
             );
@@ -371,7 +361,7 @@ export function ActionCenterPage({
         </div>
       </section>
 
-      {/* 3. Status Pipeline Tabs, Search & Filters */}
+      {/* Filter & Search Bar */}
       <section className="surface-panel rounded-xl p-4 space-y-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {(['All', ...ALL_STATUSES] as ('All' | ActionStatus)[]).map((st) => {
@@ -404,14 +394,14 @@ export function ActionCenterPage({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search task, store ID, or owner..."
+                placeholder="Search feedback, store, or employee..."
                 className="w-full pl-8 pr-3 py-1.5 text-xs text-[#303329] placeholder:text-[#5A604D]/65 bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
               />
             </div>
 
             {isAuthorisedManager && (
               <select
-                aria-label="Filter by owning function"
+                aria-label="Filter by department"
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value as 'All' | Department)}
                 className="px-3 py-1.5 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
@@ -444,7 +434,7 @@ export function ActionCenterPage({
         </div>
       </section>
 
-      {/* Action Cards (Clean, Responsive, Zero Horizontal Scroll) */}
+      {/* C & D. Task List */}
       <section>
         {loading ? (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 animate-pulse">
@@ -453,14 +443,14 @@ export function ActionCenterPage({
             ))}
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="surface-panel rounded-xl py-16 text-center px-6 space-y-3">
+          <div className="surface-panel rounded-xl py-14 text-center px-6 space-y-3">
             <p className="text-sm font-medium text-[#303329]">
-              {items.length === 0 ? 'No tasks in your queue yet.' : 'No tasks match your filters.'}
+              {items.length === 0 ? 'No tasks in your inbox yet.' : 'No tasks match your filters.'}
             </p>
             <p className="text-xs text-[#5A604D] max-w-md mx-auto">
               {items.length === 0
-                ? 'Add a task directly here for any store issue, or analyse customer feedback to create tasks automatically.'
-                : 'Clear your search or filters to see your other tasks.'}
+                ? 'Analyse actionable customer feedback on Overview to create department tasks automatically, or add a manual store task.'
+                : 'Clear your search or filters to view other tasks.'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
               {items.length === 0 && onCreateTask && (
@@ -500,85 +490,110 @@ export function ActionCenterPage({
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {filteredItems.map((item) => {
-              const deptOwners = OWNER_ROSTER[item.department] ?? [];
+              const draftOwner = assigneeDrafts[item.id] ?? (item.assignedOwner === 'Unassigned' ? '' : item.assignedOwner);
               return (
                 <div
                   key={item.id}
                   className="surface-panel rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-[#9CA764] transition-colors"
                 >
-                  {/* Card Top Header */}
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
+                    {/* Store, Region, Date & Origin Badge */}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#5A604D]">
-                        <span className="text-[#343D25] font-semibold">{item.id}</span>
-                        <span>·</span>
                         <span className="text-[#303329] font-semibold">{item.storeId}</span>
                         <span>·</span>
                         <span className="font-sans capitalize">{item.region} Region</span>
+                        <span>·</span>
+                        <span>Received {item.createdAt || 'Recently'}</span>
                       </div>
                       <SeverityText severity={item.severity} />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-[#5A604D]">Issue Category</div>
-                      <h3 className="text-sm font-semibold text-[#303329] leading-snug">
-                        {item.issueTitle}
-                      </h3>
+                    {/* Issue Category + AI vs Manual Badge */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] text-[#5A604D]">Identified Problem / Category</div>
+                        <h3 className="text-sm font-semibold text-[#303329] leading-snug">
+                          {item.issueTitle}
+                        </h3>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                          item.isManual
+                            ? 'bg-[#F1E8C7] border-[#9CA764] text-[#343D25]'
+                            : 'bg-[#DCE2C4]/60 border-[#DCE2C4] text-[#343D25]'
+                        }`}
+                      >
+                        {item.isManual ? <Wrench className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
+                        <span>{item.isManual ? 'Manual Store Task' : 'AI-Routed Task'}</span>
+                      </span>
                     </div>
 
+                    {/* Original Feedback */}
                     <div className="p-2.5 rounded-lg bg-[#F1E8C7]/55 border border-[#DCE2C4]">
-                      <div className="text-[11px] font-medium text-[#5A604D] mb-0.5">Original Feedback</div>
+                      <div className="text-[11px] font-medium text-[#5A604D] mb-0.5">
+                        {item.isManual ? 'Manager Task Details' : 'Original Feedback'}
+                      </div>
                       <p className="text-xs text-[#303329] line-clamp-2 leading-relaxed">
                         &ldquo;{item.description}&rdquo;
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {/* Department & Recommended Action */}
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#DCE2C4]/70 text-[#303329] border border-[#9CA764]/40">
                         Department: <strong>{item.department}</strong>
                       </span>
-                      <span
-                        className={`text-[11px] px-2 py-0.5 rounded-md font-medium ${
-                          item.escalationStatus === 'Mandatory Escalation'
-                            ? 'bg-[#B83B33]/12 text-[#B83B33]'
-                            : item.escalationStatus === 'Escalated'
-                              ? 'bg-[#B86A1B]/12 text-[#B86A1B]'
-                              : 'bg-[#DCE2C4]/50 text-[#5A604D]'
-                        }`}
-                      >
-                        {item.escalationStatus}
+                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#FAF7EC] text-[#5A604D] border border-[#DCE2C4]">
+                        Employee: <strong className="text-[#303329]">{item.assignedOwner}</strong>
                       </span>
                       {item.policyFlag && <PolicyFlagNote flag={item.policyFlag} />}
                     </div>
 
                     <div className="p-3 rounded-lg bg-[#2E6F40]/8 border border-[#2E6F40]/20 text-xs text-[#303329]">
-                      <span className="font-semibold text-[#2E6F40]">Next Step: </span>
+                      <span className="font-semibold text-[#2E6F40]">Recommended Action: </span>
                       {item.recommendedAction}
                     </div>
+
+                    {item.resolutionNotes && (
+                      <div className="p-2.5 rounded-lg bg-[#DCE2C4]/40 border border-[#DCE2C4] text-xs text-[#303329]">
+                        <span className="font-semibold text-[#343D25]">Resolution Note: </span>
+                        {item.resolutionNotes}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Controls & Action Buttons */}
+                  {/* Controls: Assign Employee + Status */}
                   <div className="pt-3 border-t border-[#DCE2C4] space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
                         <label className="block text-[11px] text-[#5A604D] mb-1">
-                          Assigned Staff
+                          Assign Employee
                         </label>
-                        <select
-                          aria-label={`Assign staff for ${item.id}`}
-                          value={item.assignedOwner}
-                          onChange={(e) => onAssignOwner(item.id, e.target.value)}
-                          className="w-full px-2.5 py-1.5 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] hover:border-[#9CA764] rounded-md focus:outline-none focus:border-[#343D25]"
-                        >
-                          <option value="Unassigned" className="bg-[#FAF7EC] text-[#5A604D]">
-                            Not assigned yet
-                          </option>
-                          {deptOwners.map((owner) => (
-                            <option key={owner} value={owner} className="bg-[#FAF7EC] text-[#303329]">
-                              {owner}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            list={`assignees-${item.id}`}
+                            value={draftOwner}
+                            onChange={(e) =>
+                              setAssigneeDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                            }
+                            placeholder="Enter employee name..."
+                            className="w-full px-2.5 py-1.5 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-md focus:outline-none focus:border-[#343D25]"
+                          />
+                          <datalist id={`assignees-${item.id}`}>
+                            {knownAssignees.map((name) => (
+                              <option key={name} value={name} />
+                            ))}
+                          </datalist>
+                          <button
+                            type="button"
+                            onClick={() => onAssignOwner(item.id, draftOwner.trim() || 'Unassigned')}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-[#FAF7EC] bg-[#343D25] hover:bg-[#20251C] rounded-md shrink-0 cursor-pointer"
+                          >
+                            Assign
+                          </button>
+                        </div>
                       </div>
 
                       <div>
@@ -606,12 +621,11 @@ export function ActionCenterPage({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setSelectedId(item.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#303329] bg-[#F1E8C7] hover:bg-[#DCE2C4] rounded-md transition-colors"
-                          title="Read message and details"
+                          onClick={() => handleOpenDrawer(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#303329] bg-[#F1E8C7] hover:bg-[#DCE2C4] rounded-md transition-colors cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          <span>Read Message</span>
+                          <span>Details &amp; Notes</span>
                         </button>
 
                         {item.status === 'Pending' && (
@@ -643,7 +657,7 @@ export function ActionCenterPage({
         )}
       </section>
 
-      {/* Compact Routing Rules Footer */}
+      {/* Routing Rules Footer */}
       <section className="surface-panel rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
         <div className="flex items-start gap-2.5">
           <ShieldAlert className="w-4 h-4 text-[#B83B33] shrink-0 mt-0.5" />
@@ -655,30 +669,34 @@ export function ActionCenterPage({
         <div className="flex items-start gap-2.5 md:border-l md:border-[#DCE2C4] md:pl-4">
           <AlertOctagon className="w-4 h-4 text-[#343D25] shrink-0 mt-0.5" />
           <div>
-            <div className="font-semibold text-[#303329]">Most Urgent First</div>
-            <p className="text-[#5A604D] mt-0.5">Tasks are ordered by severity and how often the problem happens.</p>
+            <div className="font-semibold text-[#303329]">Taxonomy Routing</div>
+            <p className="text-[#5A604D] mt-0.5">Each actionable issue is automatically sent to its matching department inbox.</p>
           </div>
         </div>
         <div className="flex items-start gap-2.5 md:border-l md:border-[#DCE2C4] md:pl-4">
           <ShieldCheck className="w-4 h-4 text-[#2E6F40] shrink-0 mt-0.5" />
           <div>
-            <div className="font-semibold text-[#303329]">Manager Check</div>
-            <p className="text-[#5A604D] mt-0.5">Single unconfirmed posts can be reviewed before escalating further.</p>
+            <div className="font-semibold text-[#303329]">Saved to Supabase</div>
+            <p className="text-[#5A604D] mt-0.5">Assignments, status updates, and resolution notes stay saved across refreshes.</p>
           </div>
         </div>
       </section>
 
-      {/* Add Store Task Drawer */}
+      {/* E. Add Manual Store Task Drawer */}
       <SlideOverDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="Add Store Task"
-        subtitle="Create a new task and assign it to a store team"
+        title="Add Manual Store Task"
+        subtitle="Create a task directly for a store issue that did not come from customer feedback"
       >
         <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
+          <div className="p-3 rounded-lg bg-[#F1E8C7]/70 border border-[#DCE2C4] text-[#5A604D] leading-relaxed">
+            <strong className="text-[#303329]">What is a manual store task?</strong> A task created directly by a manager for an in-store problem that did not come from customer feedback — for example: <em>&ldquo;Inspect the freezer in Store HYD-024.&rdquo;</em>
+          </div>
+
           <div>
             <label htmlFor="new-task-title" className="block font-semibold text-[#303329] mb-1">
-              What needs to be fixed?
+              Task Title
             </label>
             <input
               id="new-task-title"
@@ -686,8 +704,22 @@ export function ActionCenterPage({
               required
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="e.g., Restock milk in dairy aisle or fix counter 2 printer"
+              placeholder="e.g., Inspect the freezer in Store HYD-024"
               className="w-full px-3 py-2 text-sm text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="new-task-desc" className="block font-semibold text-[#303329] mb-1">
+              Description / Instructions
+            </label>
+            <textarea
+              id="new-task-desc"
+              rows={2}
+              value={newDescription}
+              onChange={(e) => setNewDescription(e.target.value)}
+              placeholder="Explain what needs to be checked or repaired..."
+              className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
             />
           </div>
 
@@ -699,8 +731,10 @@ export function ActionCenterPage({
               <input
                 id="new-task-store"
                 type="text"
+                required
                 value={newStoreId}
                 onChange={(e) => setNewStoreId(e.target.value)}
+                placeholder="e.g., HYD-024"
                 className="w-full px-3 py-2 text-xs font-mono text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
               />
             </div>
@@ -726,7 +760,7 @@ export function ActionCenterPage({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="new-task-dept" className="block font-semibold text-[#303329] mb-1">
-                Responsible Team
+                Department
               </label>
               <select
                 id="new-task-dept"
@@ -734,16 +768,16 @@ export function ActionCenterPage({
                 onChange={(e) => setNewDepartment(e.target.value as Department)}
                 className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
               >
-                {TEAM_DIRECTORY.map((t) => (
-                  <option key={t.department} value={t.department}>
-                    {t.department}
+                {DEPARTMENTS_ONLY.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
                   </option>
                 ))}
               </select>
             </div>
             <div>
               <label htmlFor="new-task-sev" className="block font-semibold text-[#303329] mb-1">
-                Severity
+                Priority / Severity
               </label>
               <select
                 id="new-task-sev"
@@ -760,15 +794,15 @@ export function ActionCenterPage({
           </div>
 
           <div>
-            <label htmlFor="new-task-step" className="block font-semibold text-[#303329] mb-1">
-              Suggested Next Step (Optional)
+            <label htmlFor="new-task-assignee" className="block font-semibold text-[#303329] mb-1">
+              Assign Employee (Optional)
             </label>
-            <textarea
-              id="new-task-step"
-              rows={2}
-              value={newNextStep}
-              onChange={(e) => setNewNextStep(e.target.value)}
-              placeholder="e.g., Check chiller temperature and move stock if needed."
+            <input
+              id="new-task-assignee"
+              type="text"
+              value={newAssignee}
+              onChange={(e) => setNewAssignee(e.target.value)}
+              placeholder={`e.g., ${userName}`}
               className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
             />
           </div>
@@ -785,17 +819,17 @@ export function ActionCenterPage({
               type="submit"
               className="px-5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg cursor-pointer"
             >
-              Create Task
+              Save Manual Task
             </button>
           </div>
         </form>
       </SlideOverDrawer>
 
-      {/* Evidence & Workflow Control Drawer */}
+      {/* Task Details, Resolution Notes & History Drawer */}
       <SlideOverDrawer
         open={Boolean(selectedItem)}
         onClose={() => setSelectedId(null)}
-        title={selectedItem ? `${selectedItem.id} · ${selectedItem.issueTitle}` : ''}
+        title={selectedItem ? selectedItem.issueTitle : ''}
         subtitle={
           selectedItem
             ? `${selectedItem.storeId} (${selectedItem.storeName}) · Routed to ${selectedItem.department}`
@@ -804,9 +838,13 @@ export function ActionCenterPage({
       >
         {selectedItem && (
           <div className="space-y-6">
-            <p className="text-sm text-[#5A604D] leading-relaxed">{selectedItem.description}</p>
+            <div className="p-3.5 rounded-lg bg-[#F1E8C7]/60 border border-[#DCE2C4]">
+              <div className="text-[11px] font-medium text-[#5A604D] mb-1">
+                {selectedItem.isManual ? 'Manager Task Description' : 'Original Feedback'}
+              </div>
+              <p className="text-sm text-[#303329] leading-relaxed">{selectedItem.description}</p>
+            </div>
 
-            {/* Metadata Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 py-4 border-y border-[#DCE2C4] text-xs">
               <div>
                 <div className="text-[#5A604D] text-[11px]">Severity</div>
@@ -815,25 +853,25 @@ export function ActionCenterPage({
                 </div>
               </div>
               <div>
-                <div className="text-[#5A604D] text-[11px]">Current Status</div>
+                <div className="text-[#5A604D] text-[11px]">Status</div>
                 <div className="mt-1">
                   <ActionStatusText status={selectedItem.status} />
                 </div>
               </div>
               <div>
-                <div className="text-[#5A604D] text-[11px]">Priority</div>
-                <div className="text-[#303329] font-semibold mt-1">{selectedItem.escalationStatus}</div>
-              </div>
-              <div>
-                <div className="text-[#5A604D] text-[11px]">Assigned Owner</div>
-                <div className="text-[#303329] font-medium mt-1">
-                  {selectedItem.assignedOwner === 'Unassigned' ? 'Not assigned yet' : selectedItem.assignedOwner}
+                <div className="text-[#5A604D] text-[11px]">Source</div>
+                <div className="text-[#303329] font-semibold mt-1">
+                  {selectedItem.isManual ? 'Manual Store Task' : 'AI Feedback Analysis'}
                 </div>
               </div>
               <div>
-                <div className="text-[#5A604D] text-[11px]">Confirmed Status</div>
-                <div className="text-[#303329] mt-1">
-                  {selectedItem.verified ? 'Confirmed' : 'Held for review'}
+                <div className="text-[#5A604D] text-[11px]">Assigned Employee</div>
+                <div className="text-[#303329] font-medium mt-1">{selectedItem.assignedOwner}</div>
+              </div>
+              <div>
+                <div className="text-[#5A604D] text-[11px]">Date Received</div>
+                <div className="font-mono tabular-nums text-[#5A604D] mt-1">
+                  {selectedItem.createdAt}
                 </div>
               </div>
               <div>
@@ -844,89 +882,79 @@ export function ActionCenterPage({
               </div>
             </div>
 
-            {selectedItem.policyFlag && (
-              <div className="p-3.5 rounded-lg bg-[#B83B33]/10 border border-[#B83B33]/25 text-xs text-[#303329]">
-                <PolicyFlagNote flag={selectedItem.policyFlag} />
-                <p className="mt-1 text-[#5A604D]">
-                  Safety rule active: this issue is marked urgent right away.
-                </p>
-              </div>
-            )}
-
-            {/* Recommended Next Action */}
             <div className="p-4 rounded-lg bg-[#DCE2C4]/45 border border-[#9CA764]/45">
-              <div className="text-xs font-semibold text-[#343D25]">Suggested Next Step</div>
+              <div className="text-xs font-semibold text-[#343D25]">Recommended Action</div>
               <p className="text-xs text-[#303329] mt-1.5 leading-relaxed">
                 {selectedItem.recommendedAction}
               </p>
             </div>
 
-            {/* Linked Evidence Trail */}
+            {/* Resolution Notes */}
+            {onSaveNotes && (
+              <div className="space-y-2">
+                <label htmlFor="drawer-res-notes" className="block text-xs font-semibold text-[#303329]">
+                  Resolution Notes
+                </label>
+                <textarea
+                  id="drawer-res-notes"
+                  rows={3}
+                  value={notesDraft}
+                  onChange={(e) => setNotesDraft(e.target.value)}
+                  placeholder="Write what was done to fix this issue..."
+                  className="w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+                />
+                <button
+                  type="button"
+                  onClick={() => onSaveNotes(selectedItem.id, notesDraft)}
+                  className="px-4 py-2 text-xs font-semibold text-[#FAF7EC] bg-[#343D25] hover:bg-[#20251C] rounded-lg cursor-pointer"
+                >
+                  Save Resolution Note
+                </button>
+              </div>
+            )}
+
+            {/* Task History */}
             <div>
-              <h3 className="text-xs font-semibold text-[#303329] mb-2.5">
-                Sample Messages ({selectedItem.evidenceSummary.length})
-              </h3>
-              <ul className="space-y-2.5">
-                {selectedItem.evidenceSummary.map((line, i) => (
-                  <li
-                    key={i}
-                    className="p-3.5 rounded-lg bg-[#F1E8C7]/60 border border-[#DCE2C4] text-xs text-[#303329] leading-relaxed"
-                  >
-                    {line}
-                  </li>
-                ))}
+              <h3 className="text-xs font-semibold text-[#303329] mb-2">Task History</h3>
+              <ul className="space-y-1.5 text-xs text-[#5A604D]">
+                <li>• Created on {selectedItem.createdAt || 'submission'} ({selectedItem.isManual ? 'Manual manager task' : 'AI-routed from feedback'})</li>
+                <li>• Routed to {selectedItem.department}</li>
+                <li>• Assigned to: {selectedItem.assignedOwner}</li>
+                <li>• Current status: {selectedItem.status} (updated {selectedItem.updatedAt})</li>
               </ul>
             </div>
 
-            {/* Interactive Drawer Workflow Controls */}
-            <div className="pt-4 border-t border-[#DCE2C4] space-y-3">
-              <div className="text-xs font-semibold text-[#303329]">Quick Actions</div>
-              <div className="flex flex-wrap items-center gap-2.5">
+            <div className="pt-4 border-t border-[#DCE2C4] flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onAssignOwner(selectedItem.id, userName)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#FAF7EC] bg-[#343D25] hover:bg-[#20251C] rounded-lg cursor-pointer"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>Assign to Me ({userName})</span>
+              </button>
+
+              {selectedItem.severity !== 'Critical' && selectedItem.severity !== 'High' && (
                 <button
                   type="button"
-                  onClick={() => onMarkReviewed(selectedItem.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#303329] bg-[#F1E8C7] hover:bg-[#DCE2C4] border border-[#DCE2C4] rounded-lg transition-colors"
+                  onClick={() => onEscalate(selectedItem.id)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#FAF7EC] bg-[#B83B33] hover:bg-[#A0312A] rounded-lg cursor-pointer"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#343D25]" />
-                  <span>{selectedItem.reviewedBy ? 'Marked Reviewed' : 'Mark as Reviewed'}</span>
+                  <AlertOctagon className="w-3.5 h-3.5" />
+                  <span>Mark Urgent</span>
                 </button>
+              )}
 
+              {selectedItem.status !== 'Resolved' && (
                 <button
                   type="button"
-                  onClick={() => {
-                    const defaultOwner = OWNER_ROSTER[selectedItem.department]?.[0] ?? 'Rohan Nair';
-                    onAssignOwner(selectedItem.id, defaultOwner);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#FAF7EC] bg-[#343D25] hover:bg-[#20251C] rounded-lg transition-colors"
+                  onClick={() => onUpdateStatus(selectedItem.id, 'Resolved')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg cursor-pointer"
                 >
-                  <UserCheck className="w-3.5 h-3.5" />
-                  <span>Assign Team Lead</span>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Mark Resolved</span>
                 </button>
-
-                {selectedItem.verified &&
-                  selectedItem.escalationStatus !== 'Mandatory Escalation' &&
-                  selectedItem.escalationStatus !== 'Escalated' && (
-                    <button
-                      type="button"
-                      onClick={() => onEscalate(selectedItem.id)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#FAF7EC] bg-[#B83B33] hover:bg-[#A0312A] rounded-lg transition-colors"
-                    >
-                      <AlertOctagon className="w-3.5 h-3.5" />
-                      <span>Mark Urgent</span>
-                    </button>
-                  )}
-
-                {selectedItem.status !== 'Resolved' && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateStatus(selectedItem.id, 'Resolved')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Mark Resolved</span>
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
         )}

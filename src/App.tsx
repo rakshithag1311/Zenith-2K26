@@ -27,6 +27,7 @@ import {
   useUserDashboard,
 } from './services/intelligenceService';
 import {
+  createManualTaskInSupabase,
   ensureUserProfile,
   hasLocalOnboardingFlag,
   markOnboardingComplete,
@@ -36,11 +37,13 @@ import {
   ActionItem,
   ActionStatus,
   DateRangeId,
+  Department,
   EmergingAlert,
   IssueCategory,
   NavPageId,
   NotificationItem,
   RegionId,
+  Severity,
 } from './types/intelligence';
 
 const REGION_NAMES: Record<RegionId, string> = {
@@ -510,16 +513,47 @@ export default function App() {
     }
   };
 
-  const handleCreateTask = (task: Omit<ActionItem, 'id' | 'createdAt' | 'updatedAt'>) => {
-    const now = new Date().toISOString().replace('T', ' ').slice(0, 16);
-    const created: ActionItem = {
-      ...task,
-      id: `TASK-${Date.now()}`,
-      createdAt: now,
-      updatedAt: now,
-    };
-    setExtraActions((prev) => [created, ...prev]);
-    showToast(`Added "${task.issueTitle}" for ${task.department}.`);
+  const handleCreateTask = (task: {
+    title: string;
+    description: string;
+    storeId: string;
+    region: Exclude<RegionId, 'all'>;
+    department: Department;
+    severity: Severity;
+    assignedOwner: string;
+  }) => {
+    void createManualTaskInSupabase(task).then((res) => {
+      if (res.ok) {
+        showToast(`Saved manual task "${task.title}" to ${task.department}.`);
+        window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
+      } else {
+        showToast(res.error ?? 'Could not save manual task to Supabase.');
+      }
+    });
+  };
+
+  const handleSaveNotes = (id: string, notes: string) => {
+    setLocalActionOverrides((prev) => ({
+      ...prev,
+      [id]: {
+        ...prev[id],
+        resolutionNotes: notes,
+        updatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+      },
+    }));
+
+    if (isSupabaseBacked(id)) {
+      void updateSupabaseActionStatus(id, { resolution_notes: notes }).then((res) => {
+        if (res.ok) {
+          showToast('Saved resolution note to Supabase.');
+          window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
+        } else if (res.error) {
+          showToast(res.error);
+        }
+      });
+    } else {
+      showToast('Saved resolution note.');
+    }
   };
 
   const handleUpdateStatus = (id: string, status: ActionStatus) => {
@@ -615,6 +649,8 @@ export default function App() {
 
           {activePage === 'issues' && (
             <IssueExplorerPage
+              globalRegion={region}
+              dateRange={dateRange}
               onRouteIssueToAction={handleRouteIssueCategory}
               onNavigateOverview={() => setActivePage('overview')}
             />
@@ -631,7 +667,7 @@ export default function App() {
           )}
 
           {activePage === 'regional' && (
-            <RegionalReportsPage globalRegion={region} onNotify={showToast} />
+            <RegionalReportsPage globalRegion={region} dateRange={dateRange} onNotify={showToast} />
           )}
 
           {activePage === 'actions' && (
@@ -639,16 +675,19 @@ export default function App() {
               globalRegion={region}
               items={actionItems}
               loading={userDashboard.bundleLoading}
+              userName={userName}
               onAssignOwner={handleAssignOwner}
               onEscalate={handleEscalateAction}
-              onMarkReviewed={handleMarkReviewed}
               onUpdateStatus={handleUpdateStatus}
+              onSaveNotes={handleSaveNotes}
               onCreateTask={handleCreateTask}
               onNavigateOverview={() => setActivePage('overview')}
             />
           )}
 
-          {activePage === 'performance' && <PerformanceAccuracyPage />}
+          {activePage === 'performance' && (
+            <PerformanceAccuracyPage globalRegion={region} dateRange={dateRange} />
+          )}
 
           {activePage === 'settings' && <SettingsPage onNotify={showToast} />}
         </main>

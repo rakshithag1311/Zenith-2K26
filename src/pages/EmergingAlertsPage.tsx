@@ -345,7 +345,13 @@ export function EmergingAlertsPage({
                         <span className="text-[#5A604D] font-sans">{alert.city}</span>
                       </div>
                       <span className="inline-flex items-center gap-0.5 font-mono tabular-nums text-xs font-bold text-[#B83B33]">
-                        <ArrowUpRight className="w-3.5 h-3.5" />+{alert.increasePct}%
+                        {alert.hasHistoricalBaseline ? (
+                          <>
+                            <ArrowUpRight className="w-3.5 h-3.5" />+{alert.increasePct}%
+                          </>
+                        ) : (
+                          <span>Repeated ({alert.currentWeekCount})</span>
+                        )}
                       </span>
                     </div>
 
@@ -468,9 +474,9 @@ export function EmergingAlertsPage({
                     </div>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#B83B33]/10 border border-[#B83B33]/30">
-                    <div className="text-[11px] text-[#7F231D]">Weekly Jump</div>
+                    <div className="text-[11px] text-[#7F231D]">Period Change</div>
                     <div className="text-lg font-bold font-mono tabular-nums text-[#B83B33] mt-1">
-                      +{selectedAlert.increasePct}%
+                      {selectedAlert.hasHistoricalBaseline ? `+${selectedAlert.increasePct}%` : 'No prior data'}
                     </div>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#F1E8C7]/60 border border-[#DCE2C4]">
@@ -555,9 +561,6 @@ export function EmergingAlertsPage({
                     <span>Why This Needs Attention · {selectedAlert.suggestedDepartment}</span>
                   </div>
                   <p className="text-xs text-[#303329] leading-relaxed">
-                    Reports jumped from <strong>{selectedAlert.previousWeekCount}</strong> to{' '}
-                    <strong>{selectedAlert.currentWeekCount}</strong> (+{selectedAlert.increasePct}%) at{' '}
-                    <strong>{selectedAlert.storeName}</strong> ({selectedAlert.estimatedRisk}).{' '}
                     {selectedAlert.escalationRecommendation}
                   </p>
                 </div>

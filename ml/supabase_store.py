@@ -298,8 +298,9 @@ def update_action_item_status(
     status: Optional[str] = None,
     assigned_department: Optional[str] = None,
     assigned_to: Optional[str] = None,
+    resolution_notes: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Update status / assigned_department / assigned_to on an `action_items` row owned by `user_id`."""
+    """Update status / assigned_department / assigned_to / resolution_notes on an `action_items` row."""
     url, anon_key = get_supabase_config()
     user_records = fetch_user_supabase_records(access_token, user_id)
     owned_map = {
@@ -313,16 +314,21 @@ def update_action_item_status(
         patch["status"] = status
     if assigned_department is not None:
         patch["assigned_department"] = assigned_department
-    if assigned_to is not None:
+    if assigned_to is not None or resolution_notes is not None:
         import re
 
-        existing_desc = str(owned_map[str(action_id)].get("action_description") or "")
-        cleaned_desc = re.sub(r"\s*\[Assigned:\s*[^\]]+\]\s*", " ", existing_desc).strip()
-        clean_owner = assigned_to.strip()
-        if clean_owner and clean_owner.lower() != "unassigned":
-            patch["action_description"] = f"{cleaned_desc} [Assigned: {clean_owner}]".strip()
-        else:
-            patch["action_description"] = cleaned_desc
+        desc = str(owned_map[str(action_id)].get("action_description") or "")
+        if assigned_to is not None:
+            desc = re.sub(r"\s*\[Assigned:\s*[^\]]+\]\s*", " ", desc).strip()
+            clean_owner = assigned_to.strip()
+            if clean_owner and clean_owner.lower() != "unassigned":
+                desc = f"{desc} [Assigned: {clean_owner}]".strip()
+        if resolution_notes is not None:
+            desc = re.sub(r"\s*\[Notes:\s*[^\]]+\]\s*", " ", desc).strip()
+            clean_notes = resolution_notes.strip()
+            if clean_notes:
+                desc = f"{desc} [Notes: {clean_notes}]".strip()
+        patch["action_description"] = desc
     if not patch:
         return None
 

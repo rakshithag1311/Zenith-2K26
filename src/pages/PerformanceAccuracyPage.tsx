@@ -7,7 +7,7 @@ import {
   Radio,
   Target,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -17,10 +17,32 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { useSharedReference } from '../services/intelligenceService';
+import { useSharedReference, useUserDashboard } from '../services/intelligenceService';
+import { DateRangeId, Department, RegionId } from '../types/intelligence';
 import { InfoTooltip } from '../components/ui/Tooltip';
 
-export function PerformanceAccuracyPage() {
+const DATE_RANGE_DAYS: Record<DateRangeId, number> = {
+  '7d': 7,
+  '14d': 14,
+  '30d': 30,
+  qtr: 91,
+};
+
+const DEPARTMENTS: Department[] = [
+  'Store Operations',
+  'Supply Chain',
+  'Merchandising',
+  'Digital',
+  'HR',
+];
+
+export function PerformanceAccuracyPage({
+  globalRegion = 'all',
+  dateRange = '7d',
+}: {
+  globalRegion?: RegionId;
+  dateRange?: DateRangeId;
+}) {
   const {
     evalSummary: MODEL_EVAL_SUMMARY,
     confusionMatrixSeverity,
@@ -29,6 +51,48 @@ export function PerformanceAccuracyPage() {
     loading: bundleLoading,
     error,
   } = useSharedReference();
+  const { feedbackEntries, actionItems } = useUserDashboard();
+
+  const liveActivity = useMemo(() => {
+    const days = DATE_RANGE_DAYS[dateRange] ?? 7;
+    const cutoffMs = Date.now() - days * 86_400_000;
+
+    const scopedFb = feedbackEntries.filter((f) => {
+      if (globalRegion !== 'all' && f.region !== globalRegion) return false;
+      if (f.originalText.startsWith('[Manual Task]')) return false;
+      const ts = Date.parse(f.timestamp.replace(' ', 'T') + 'Z');
+      return Number.isNaN(ts) || ts >= cutoffMs;
+    });
+
+    const scopedActions = actionItems.filter((a) => {
+      if (globalRegion !== 'all' && a.region !== globalRegion) return false;
+      const ts = Date.parse(a.createdAt.replace(' ', 'T') + 'Z');
+      return Number.isNaN(ts) || ts >= cutoffMs;
+    });
+
+    const lowConf = scopedFb.filter((f) => f.issueCategory.toUpperCase().startsWith('UNCERTAIN')).length;
+    const successful = scopedFb.length - lowConf;
+    const actionable = scopedFb.filter((f) => f.actionable).length;
+    const resolved = scopedActions.filter((a) => a.status === 'Resolved').length;
+    const pending = scopedActions.filter((a) => a.status !== 'Resolved' && a.status !== 'Rejected').length;
+
+    const byDept = DEPARTMENTS.map((dept) => ({
+      department: dept,
+      total: scopedActions.filter((a) => a.department === dept).length,
+      resolved: scopedActions.filter((a) => a.department === dept && a.status === 'Resolved').length,
+      pending: scopedActions.filter((a) => a.department === dept && a.status !== 'Resolved' && a.status !== 'Rejected').length,
+    }));
+
+    return {
+      totalAnalysed: scopedFb.length,
+      successful,
+      lowConf,
+      actionable,
+      resolved,
+      pending,
+      byDept,
+    };
+  }, [feedbackEntries, actionItems, globalRegion, dateRange]);
 
   const [hoveredCell, setHoveredCell] = useState<{
     actual: string;
@@ -78,23 +142,83 @@ export function PerformanceAccuracyPage() {
 
   return (
     <div className="space-y-6">
-      {/* Clear Separation Banner: Offline Evaluation vs User Live Submissions */}
+      {/* SECTION B: Live Platform Activity (From Supabase) */}
+      <section className="surface-panel-elevated rounded-xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2E6F40]">
+              <Radio className="w-3.5 h-3.5" />
+              <span>Section B · Live Platform Activity (Your Supabase Workspace)</span>
+            </div>
+            <h2 className="text-base font-bold text-[#303329] mt-0.5">
+              Real Feedback &amp; Task Routing Activity
+            </h2>
+            <p className="text-xs text-[#5A604D]">
+              Live counts from your submitted feedback and action items in the selected region and date range.
+            </p>
+          </div>
+          <span className="font-mono text-[11px] font-semibold text-[#343D25] bg-[#DCE2C4]/70 px-2.5 py-1 rounded-md">
+            Live Supabase Data
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="p-3.5 rounded-xl bg-[#F1E8C7]/60 border border-[#DCE2C4]">
+            <div className="text-[11px] text-[#5A604D]">Feedback Analysed</div>
+            <div className="text-xl font-bold font-mono text-[#303329] mt-1">{liveActivity.totalAnalysed}</div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-[#F1E8C7]/60 border border-[#DCE2C4]">
+            <div className="text-[11px] text-[#5A604D]">Successful Predictions</div>
+            <div className="text-xl font-bold font-mono text-[#2E6F40] mt-1">{liveActivity.successful}</div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-[#F1E8C7]/60 border border-[#DCE2C4]">
+            <div className="text-[11px] text-[#5A604D]">Low-Confidence / Manual</div>
+            <div className="text-xl font-bold font-mono text-[#B86A1B] mt-1">{liveActivity.lowConf}</div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-[#F1E8C7]/60 border border-[#DCE2C4]">
+            <div className="text-[11px] text-[#5A604D]">Actionable Issues</div>
+            <div className="text-xl font-bold font-mono text-[#343D25] mt-1">{liveActivity.actionable}</div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-[#F1E8C7]/60 border border-[#DCE2C4]">
+            <div className="text-[11px] text-[#5A604D]">Pending Tasks</div>
+            <div className="text-xl font-bold font-mono text-[#B86A1B] mt-1">{liveActivity.pending}</div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-[#F1E8C7]/60 border border-[#DCE2C4]">
+            <div className="text-[11px] text-[#5A604D]">Resolved Tasks</div>
+            <div className="text-xl font-bold font-mono text-[#2E6F40] mt-1">{liveActivity.resolved}</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {liveActivity.byDept.map((d) => (
+            <div key={d.department} className="p-3 rounded-lg bg-[#FAF7EC] border border-[#DCE2C4] text-xs">
+              <div className="font-semibold text-[#303329]">{d.department}</div>
+              <div className="font-mono text-[11px] text-[#5A604D] mt-1">
+                Routed: <strong className="text-[#303329]">{d.total}</strong> ·{' '}
+                Pending: <strong className="text-[#B86A1B]">{d.pending}</strong> ·{' '}
+                Done: <strong className="text-[#2E6F40]">{d.resolved}</strong>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* SECTION A: Global Offline Model Evaluation */}
       <section className="surface-panel rounded-xl p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
         <div className="lg:col-span-7 flex items-start gap-3">
           <FlaskConical className="w-5 h-5 text-[#343D25] shrink-0 mt-0.5" />
           <div>
-            <h2 className="text-sm font-semibold text-[#303329]">
-              AI Test Scores vs. Your Live Messages
+            <div className="text-[11px] font-semibold text-[#5D7041] uppercase tracking-wider">
+              Section A · Global Offline Model Evaluation (Not Individual User Accuracy)
+            </div>
+            <h2 className="text-sm font-semibold text-[#303329] mt-0.5">
+              5-Fold Cross-Validation Benchmark
             </h2>
             <p className="text-xs text-[#5A604D] mt-1 leading-relaxed">
-              The scores below come from{' '}
-              <strong className="text-[#303329]">5-fold cross-validation</strong> on{' '}
+              These global scores were measured offline using{' '}
+              <strong className="text-[#303329]">5-fold stratified cross-validation</strong> on{' '}
               <span className="font-mono text-[#343D25] font-semibold">{MODEL_EVAL_SUMMARY.evaluationDataset}</span>{' '}
-              where human-checked answers are known. Your private workspace currently has{' '}
-              <strong className="text-[#303329]">
-                {(MODEL_EVAL_SUMMARY.userSubmissionsCount ?? 0).toLocaleString('en-IN')} live user submission{(MODEL_EVAL_SUMMARY.userSubmissionsCount ?? 0) === 1 ? '' : 's'}
-              </strong>{' '}
-              saved in Supabase.
+              (3,000 human-labelled rows). Live user submissions do not have ground-truth labels, so model accuracy is not recalculated from live traffic.
             </p>
           </div>
         </div>
@@ -102,7 +226,7 @@ export function PerformanceAccuracyPage() {
         <div className="lg:col-span-5 lg:border-l lg:border-[#DCE2C4] lg:pl-5 grid grid-cols-2 gap-4 text-xs">
           <div>
             <div className="text-[#5A604D] text-[11px] flex items-center gap-1">
-              <span>Offline Test Set</span>
+              <span>Evaluation Dataset</span>
               <InfoTooltip content="3,000 human-labelled messages from Weeks 1–13 tested fairly using 5-fold cross-validation." />
             </div>
             <div className="font-mono text-[#303329] font-semibold mt-0.5">

@@ -568,8 +568,15 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
 
     const rawActionDesc = String(act.action_description ?? `Review with ${dept}`);
     const ownerMatch = rawActionDesc.match(/\[Assigned:\s*([^\]]+)\]/i);
+    const notesMatch = rawActionDesc.match(/\[Notes:\s*([^\]]+)\]/i);
+    const isManual = /\[Manual Task\]/i.test(rawActionDesc) || String(pred?.issue_type ?? '').startsWith('MANUAL:');
     const parsedOwner = ownerMatch ? ownerMatch[1].trim() : 'Unassigned';
-    const cleanRecommended = rawActionDesc.replace(/\s*\[Assigned:\s*[^\]]+\]\s*/gi, ' ').trim();
+    const parsedNotes = notesMatch ? notesMatch[1].trim() : undefined;
+    const cleanRecommended = rawActionDesc
+      .replace(/\[Manual Task\]\s*/gi, '')
+      .replace(/\s*\[Assigned:\s*[^\]]+\]\s*/gi, ' ')
+      .replace(/\s*\[Notes:\s*[^\]]+\]\s*/gi, ' ')
+      .trim();
 
     const rawStatus = String(act.status ?? 'Pending').trim();
     const normalizedStatus: ActionStatus =
@@ -583,8 +590,8 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
 
     return {
       id: String(act.id),
-      issueTitle: String(pred?.issue_type ?? 'Customer Feedback Task'),
-      description: desc,
+      issueTitle: String(pred?.issue_type ?? 'Customer Feedback Task').replace(/^MANUAL:\s*/i, ''),
+      description: desc.replace(/\[Manual Task\]\s*/gi, '').trim(),
       storeId: sid,
       storeName: sid !== 'STORE' ? `Store ${sid}` : 'Your Store',
       region: normRegion(fb?.region),
@@ -599,14 +606,23 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
       verified: true,
       policyFlag: null,
       evidenceCount: 1,
-      evidenceSummary: [desc],
+      evidenceSummary: [desc.replace(/\[Manual Task\]\s*/gi, '').trim()],
       recommendedAction: cleanRecommended || `Review with ${dept}`,
+      resolutionNotes: parsedNotes,
+      isManual,
     };
   });
+
+  const nowMs = Date.now();
+  const dayMs = 86_400_000;
+  const curStart = nowMs - 7 * dayMs;
+  const prevStart = nowMs - 14 * dayMs;
 
   const byIssue = new Map<string, typeof joinedFeedback>();
   for (const r of joinedFeedback) {
     if (isNonIssueType(r.issueType)) continue;
+    if (String(r.fb.source ?? '').toLowerCase() === 'manual_manager_task') continue;
+    if (r.issueType.toUpperCase().startsWith('UNCERTAIN')) continue;
     const list = byIssue.get(r.issueType) ?? [];
     list.push(r);
     byIssue.set(r.issueType, list);
@@ -621,30 +637,49 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
         (best, r) => (SEVERITY_RANK[r.severity] > SEVERITY_RANK[best] ? r.severity : best),
         'Low'
       );
+      const sevDist: Record<Severity, number> = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+      rows.forEach((r) => {
+        sevDist[r.severity] = (sevDist[r.severity] ?? 0) + 1;
+      });
       const storesSet = Array.from(
         new Set(rows.map((r) => String(r.fb.store_id ?? '').trim()).filter(Boolean))
       ).sort();
-      const actPct = Math.round((rows.filter((r) => r.actionable).length / rows.length) * 100);
+      const actCount = rows.filter((r) => r.actionable).length;
+      const nonActCount = rows.length - actCount;
+      const actPct = Math.round((actCount / rows.length) * 100);
+
+      const curCnt = rows.filter((r) => r.dtMs >= curStart).length;
+      const prevCnt = rows.filter((r) => r.dtMs >= prevStart && r.dtMs < curStart).length;
+      const trendPct = prevCnt > 0 ? Math.round(((curCnt - prevCnt) / prevCnt) * 100) : 0;
+      const sparkline = [3, 2, 1, 0].map((wBack) => {
+        const wEnd = nowMs - wBack * 7 * dayMs;
+        const wStart = wEnd - 7 * dayMs;
+        return rows.filter((r) => r.dtMs >= wStart && r.dtMs < wEnd).length;
+      });
+
       return {
         id: issueCode,
         name: issueName || issueLabel,
         department: rows[0].department,
         reports: rows.length,
-        previousReports: 0,
-        affectedStores: storesSet.length || 1,
+        previousReports: prevCnt,
+        affectedStores: storesSet.length,
         severity: maxSev,
         actionabilityPct: actPct,
-        weeklyTrendPct: 0,
-        sparkline: [0, 0, 0, rows.length],
+        weeklyTrendPct: trendPct,
+        sparkline,
         description: issueLabel,
         sampleStoreIds: storesSet.slice(0, 5),
         evidenceQuotes: rows.slice(0, 3).map((r) => ({
-          storeId: String(r.fb.store_id ?? 'LIVE') || 'LIVE',
+          storeId: String(r.fb.store_id ?? 'UNASSIGNED') || 'UNASSIGNED',
           channel: r.channel,
           quote: String(r.fb.feedback_text ?? '').slice(0, 200),
           date: String(r.fb.created_at ?? '').slice(0, 10),
         })),
         policyMandatoryHigh: maxSev === 'High' || maxSev === 'Critical',
+        severityBreakdown: sevDist,
+        actionableCount: actCount,
+        nonActionableCount: nonActCount,
       };
     })
     .sort((a, b) => b.reports - a.reports);
@@ -653,6 +688,8 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
   for (const r of joinedFeedback) {
     const sid = String(r.fb.store_id ?? '').trim();
     if (!sid || isNonIssueType(r.issueType)) continue;
+    if (String(r.fb.source ?? '').toLowerCase() === 'manual_manager_task') continue;
+    if (r.issueType.toUpperCase().startsWith('UNCERTAIN')) continue;
     const key = `${sid}::${r.issueType}`;
     const list = byStoreIssue.get(key) ?? [];
     list.push(r);
@@ -673,7 +710,27 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
     const reg = rows[0].region;
     const dept = rows[0].department;
 
-    if (rows.length >= 2) {
+    const curWeekRows = rows.filter((r) => r.dtMs >= curStart);
+    const prevWeekRows = rows.filter((r) => r.dtMs >= prevStart && r.dtMs < curStart);
+    const curCnt = curWeekRows.length;
+    const prevCnt = prevWeekRows.length;
+    const hasHist = prevCnt > 0;
+    const realIncreasePct = hasHist ? Math.round(((curCnt - prevCnt) / prevCnt) * 100) : 0;
+
+    // Only flag as rising/repeated when >= 2 current-period reports exist
+    if (curCnt >= 2 && (hasHist ? realIncreasePct > 0 : curCnt >= 2)) {
+      const dailySeries = [6, 5, 4, 3, 2, 1, 0].map((dBack) => {
+        const dEnd = nowMs - dBack * dayMs;
+        const dStart = dEnd - dayMs;
+        const dayLabel = new Date(dStart).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
+        const dayCount = rows.filter((r) => r.dtMs >= dStart && r.dtMs < dEnd).length;
+        return {
+          day: dayLabel,
+          reports: dayCount,
+          baseline: hasHist ? Number((prevCnt / 7).toFixed(2)) : 0,
+        };
+      });
+
       emergingAlerts.push({
         id: `USR-EMG-${String(emgIdx).padStart(3, '0')}`,
         storeId: sid,
@@ -681,25 +738,28 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
         city: reg.charAt(0).toUpperCase() + reg.slice(1),
         region: reg,
         issueName: issueLabel,
-        previousWeekCount: 0,
-        currentWeekCount: rows.length,
-        increasePct: rows.length * 100,
+        previousWeekCount: prevCnt,
+        currentWeekCount: curCnt,
+        increasePct: realIncreasePct,
         severity: maxSev,
         status: maxSev === 'High' || maxSev === 'Critical' ? 'Escalated' : 'Emerging',
-        anomalyScore: Math.min(98, 65 + rows.length * 10),
+        anomalyScore: Math.min(98, 45 + curCnt * 12 + (hasHist ? Math.min(30, realIncreasePct / 10) : 0)),
         firstDetectedDate: String(rows[rows.length - 1].fb.created_at ?? '').slice(0, 10),
         estimatedRisk: 'Localized Store Risk',
         suggestedDepartment: dept,
-        escalationRecommendation: `${rows.length} reports submitted for ${issueLabel} at ${sid}. Review with ${dept}.`,
+        escalationRecommendation: hasHist
+          ? `Reports increased from ${prevCnt} to ${curCnt} (+${realIncreasePct}%) at ${sid}. Review with ${dept}.`
+          : `${curCnt} reports submitted for ${issueLabel} at ${sid} in the current period (no prior-period baseline yet).`,
         policyFlag: null,
-        dailySeries: [{ day: 'Today', reports: rows.length, baseline: 0.2 }],
-        evidenceSnippets: rows.slice(0, 4).map((r) => ({
+        dailySeries,
+        evidenceSnippets: curWeekRows.slice(0, 4).map((r) => ({
           channel: r.channel,
           language: 'English',
           original: String(r.fb.feedback_text ?? '').slice(0, 200),
           normalized: String(r.fb.feedback_text ?? '').slice(0, 200),
           timestamp: String(r.fb.created_at ?? '').replace('T', ' ').slice(0, 16),
         })),
+        hasHistoricalBaseline: hasHist,
       });
       emgIdx += 1;
     }
