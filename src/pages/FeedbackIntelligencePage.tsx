@@ -111,8 +111,8 @@ export function FeedbackIntelligencePage({
 
   return (
     <div className="space-y-6">
-      {/* Customer-Facing Submission Form (Hides Internal AI Details) */}
-      <TestMLPredictionPanel mode="customer" userRole={userRole} onNavigate={onNavigate} />
+      {/* Live AI Feedback Analyzer */}
+      <TestMLPredictionPanel mode="default" userRole={userRole} onNavigate={onNavigate} />
 
       {/* Mode Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DCE2C4] pb-4">
