@@ -169,6 +169,8 @@ export interface SharedReferenceBundle {
 }
 
 export interface LivePredictResponse {
+  outcome_status?: 'recognised' | 'uncertain' | 'irrelevant';
+  outcome_message?: string | null;
   issue_type_id?: string;
   issue_name?: string;
   owner_function?: string;

@@ -19,10 +19,13 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.calibration import CalibratedClassifierCV
+from sklearn.decomposition import TruncatedSVD
+from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score, precision_score, recall_score
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import Normalizer
 from sklearn.svm import LinearSVC
 
 from ml.features import (
@@ -31,6 +34,7 @@ from ml.features import (
     apply_severity_floor,
     build_feature_preprocessor,
     build_secondary_preprocessor,
+    normalize_retail_text,
     prepare_feature_frame,
 )
 
@@ -50,6 +54,14 @@ def load_training_data(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.D
         raise ValueError(
             f"Expected {len(labels)} joined rows, got {len(train_df)}. Check feedback_id values."
         )
+
+    sup_path = data_dir / "feedback_expanded_train.csv"
+    if sup_path.exists():
+        sup_df = pd.read_csv(sup_path, dtype={"store_id": str, "issue_type_id": str, "severity": str})
+        sup_df["actionable"] = sup_df["actionable"].astype(int)
+        sup_df["created_at"] = "2026-10-01T10:00:00"
+        train_df = pd.concat([train_df, sup_df[train_df.columns.intersection(sup_df.columns)]], ignore_index=True)
+
     return train_df, stores, taxonomy
 
 
@@ -128,6 +140,41 @@ def train_all_models(data_dir: Path, model_dir: Path) -> None:
     )
     issue_calibrator.fit(X_base_mat, y_issue)
     joblib.dump(issue_calibrator, model_dir / "issue_calibrator.joblib")
+
+    # Fit LSA semantic embedding model on training + taxonomy texts for OOV / synonym generalisation
+    tax_texts = (taxonomy["issue_type"].fillna("") + " " + taxonomy["description"].fillna("")).map(normalize_retail_text).tolist()
+    tax_labels = taxonomy["issue_type_id"].astype(str).tolist()
+    sem_texts = X_base["clean_text"].tolist() + tax_texts
+    sem_labels = np.concatenate([y_issue, np.array(tax_labels, dtype=object)])
+
+    sem_embedder = make_pipeline(
+        TfidfVectorizer(ngram_range=(1, 2), min_df=1, max_features=35000, sublinear_tf=True),
+        TruncatedSVD(n_components=128, random_state=42),
+        Normalizer(copy=False),
+    )
+    sem_vecs = sem_embedder.fit_transform(sem_texts)
+    sem_classes = sorted(set(sem_labels))
+    centroids = []
+    for cls in sem_classes:
+        c_vec = sem_vecs[sem_labels == cls].mean(axis=0)
+        norm = float(np.linalg.norm(c_vec))
+        centroids.append(c_vec / norm if norm > 0 else c_vec)
+    centroid_matrix = np.vstack(centroids)
+    retail_mask = np.array([c != "NI03" for c in sem_classes])
+    retail_centroid = centroid_matrix[retail_mask].mean(axis=0)
+    retail_norm = float(np.linalg.norm(retail_centroid))
+    if retail_norm > 0:
+        retail_centroid = retail_centroid / retail_norm
+
+    joblib.dump(
+        {
+            "embedder": sem_embedder,
+            "classes": sem_classes,
+            "centroids": centroid_matrix,
+            "retail_centroid": retail_centroid,
+        },
+        model_dir / "semantic_model.joblib",
+    )
 
     # Use out-of-fold issue predictions to build context features without leakage
     X_sec = add_issue_context_features(X_base, oof_issue, taxonomy)

@@ -784,12 +784,28 @@ def predict_single_feedback(
             resolved_region = str(sm_match["region"].iloc[0])
 
     is_low_conf = bool(pred.get("is_low_confidence"))
-    if is_low_conf:
+    outcome_status = str(pred.get("outcome_status") or ("uncertain" if is_low_conf else "recognised"))
+    outcome_message: Optional[str] = None
+    if outcome_status == "irrelevant":
+        issue_name = "Non-Retail / Irrelevant Input"
+        owner_fn = "None (not actionable)"
+        ui_dept = "None (not actionable)"
+        esc_rule = "No Action Needed"
+        issue_label = "NI03: Spam / irrelevant"
+        outcome_message = (
+            "This feedback doesn't appear to describe a retail-related issue. "
+            "Please submit feedback related to store operations, products, services or customer experience."
+        )
+    elif is_low_conf or outcome_status == "uncertain":
+        outcome_status = "uncertain"
         issue_name = "Uncertain / Low Confidence (Needs Manual Review)"
         owner_fn = "Needs Manual Review"
         ui_dept = "Needs Manual Review"
         esc_rule = "Needs Manual Review"
         issue_label = "UNCERTAIN: Low Confidence (Needs Manual Review)"
+        outcome_message = (
+            "We couldn't confidently identify the issue. Please provide more details about the problem."
+        )
     else:
         issue_name = str(tax_match["issue_type"])
         owner_fn = str(tax_match["owner_function"])
@@ -798,6 +814,8 @@ def predict_single_feedback(
         issue_label = f"{pred['issue_type_id']}: {issue_name}"
 
     response = {
+        "outcome_status": outcome_status,
+        "outcome_message": outcome_message,
         "issue_type_id": pred["issue_type_id"],
         "issue_name": issue_name,
         "owner_function": owner_fn,

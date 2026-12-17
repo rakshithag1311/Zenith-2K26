@@ -1,0 +1,41 @@
+eval_id,category_group,text,expected_outcome,expected_issue_type_id,expected_department
+E01,new_phrasing,"The dairy cooler is completely bare and no milk packets are left",recognised,IT14,Supply Chain
+E02,new_phrasing,"Customers are standing in line for twenty minutes at the cash desk",recognised,IT01,Store Operations
+E03,new_phrasing,"The digital wallet scan failed twice even though money left my bank",recognised,IT27,Digital
+E04,new_phrasing,"Ceiling is dripping rainwater onto the biscuit aisle",recognised,IT09,Store Operations
+E05,new_phrasing,"The deep freeze unit stopped cooling and frozen peas are thawing",recognised,IT10,Store Operations
+E06,complicated_english,"The refrigeration apparatus malfunctioned, jeopardizing perishable inventory",recognised,IT10,Store Operations
+E07,complicated_english,"Checkout throughput is severely congested due to inadequate cashier staffing",recognised,IT01,Store Operations
+E08,complicated_english,"There is a glaring discrepancy between the shelf placard and the final invoice",recognised,IT19,Merchandising
+E09,complicated_english,"Sanitation standards in the customer restroom are abominable with a foul odor",recognised,IT06,Store Operations
+E10,complicated_english,"The mobile application repeatedly crashes during order authentication",recognised,IT26,Digital
+E11,synonyms,"Out of loaves and butter on the racks",recognised,IT14,Supply Chain
+E12,synonyms,"Slippery puddle near the doorway could make shoppers fall",recognised,IT08,Store Operations
+E13,synonyms,"Air conditioning is broken and the shop feels suffocating",recognised,IT11,Store Operations
+E14,synonyms,"Returned damaged toaster last week but reimbursement has not arrived",recognised,IT28,Digital
+E15,synonyms,"Online grocery parcel came three hours past the promised window",recognised,IT23,Supply Chain
+E16,typos,"milkk stcok is finishd in morning",recognised,IT14,Supply Chain
+E17,typos,"paymnt faild on upi and amnt debted",recognised,IT27,Digital
+E18,typos,"frezer not wrking icecream meltng",recognised,IT10,Store Operations
+E19,typos,"washrom very dirty bad smel",recognised,IT06,Store Operations
+E20,typos,"delivry guy gave wrng items in bag",recognised,IT24,Supply Chain
+E21,short,"no milk",recognised,IT14,Supply Chain
+E22,short,"long queue",recognised,IT01,Store Operations
+E23,short,"expired bread",recognised,IT16,Store Operations
+E24,short,"rude cashier",recognised,IT04,HR
+E25,short,"app crashing",recognised,IT26,Digital
+E26,code_mixed,"billing counter pe bahut bheed hai, slow service",recognised,IT01,Store Operations
+E27,code_mixed,"doodh aur bread out of stock hai aaj",recognised,IT14,Supply Chain
+E28,code_mixed,"staff behaviour bilkul rude tha counter pe",recognised,IT04,HR
+E29,code_mixed,"tomatoes aur vegetables kharab aur rotten hain",recognised,IT15,Supply Chain
+E30,code_mixed,"upi payment fail ho gaya par paisa kat gaya",recognised,IT27,Digital
+E31,irrelevant,"asdfghjkl qwerty 12345",irrelevant,NI03,None (not actionable)
+E32,irrelevant,"The cricket match yesterday was thrilling in the final over",irrelevant,NI03,None (not actionable)
+E33,irrelevant,"Python programming uses indentation for code blocks",irrelevant,NI03,None (not actionable)
+E34,irrelevant,"Can you write a poem about mountains and rivers",irrelevant,NI03,None (not actionable)
+E35,irrelevant,"My car tire punctured on the highway near the toll gate",irrelevant,NI03,None (not actionable)
+E36,ambiguous,"something is not right here",uncertain,UNCERTAIN,Needs Manual Review
+E37,ambiguous,"please check this soon",uncertain,UNCERTAIN,Needs Manual Review
+E38,ambiguous,"issue happened today",uncertain,UNCERTAIN,Needs Manual Review
+E39,ambiguous,"not good experience",uncertain,UNCERTAIN,Needs Manual Review
+E40,ambiguous,"problem in the morning",uncertain,UNCERTAIN,Needs Manual Review

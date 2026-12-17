@@ -1,0 +1,46 @@
+feedback_id,channel,store_id,rating,text,issue_type_id,severity,actionable
+SUP001,in_app,ST-BLR-01,2,"No milk left on shelf",IT14,low,1
+SUP002,online_review,ST-BLR-01,2,"Racks are completely empty for dairy and eggs",IT14,low,1
+SUP003,staff_shift_note,ST-HYD-01,,"Essential groceries depleted before evening",IT14,low,1
+SUP004,in_app,ST-MUM-02,2,"Shelf stock finished early",IT14,low,1
+SUP005,call_centre_ticket,ST-DEL-01,2,"Checkout line is moving at a snail pace",IT01,medium,1
+SUP006,in_app,ST-BLR-01,2,"Too many shoppers waiting at billing",IT01,medium,1
+SUP007,staff_shift_note,ST-HYD-01,,"Only one counter open and huge rush",IT02,medium,1
+SUP008,in_app,ST-PUN-03,2,"No staff available in aisle to help",IT02,medium,1
+SUP009,online_review,ST-CHN-01,1,"Employee spoke disrespectfully and insulted customer",IT04,high,1
+SUP010,in_app,ST-DEL-01,1,"Rude cashier shouted at billing",IT04,high,1
+SUP011,online_review,ST-MUM-02,2,"Staff had no idea where items were kept",IT03,low,1
+SUP012,staff_shift_note,ST-BLR-01,,"Break room water dispenser broken for employees",IT05,medium,1
+SUP013,online_review,ST-HYD-01,1,"Horrible smell near meat counter and flies",IT06,high,1
+SUP014,in_app,ST-DEL-01,1,"Restroom is filthy and unhygienic",IT06,high,1
+SUP015,online_review,ST-BLR-01,2,"Aisles are cluttered with unpacked cartons",IT07,low,1
+SUP016,staff_shift_note,ST-PUN-03,,"Oil spill on floor creates slipping danger",IT08,high,1
+SUP017,online_review,ST-MUM-02,1,"Loose electrical wire hanging near display",IT08,high,1
+SUP018,staff_shift_note,ST-CHN-01,,"Water dripping from ceiling tiles in store",IT09,high,1
+SUP019,staff_shift_note,ST-HYD-01,,"Chiller compressor failed and frozen food spoiling",IT10,high,1
+SUP020,in_app,ST-BLR-01,1,"Ice cream freezer is warm and not cooling",IT10,high,1
+SUP021,in_app,ST-DEL-01,2,"Store feels hot because AC is off",IT11,medium,1
+SUP022,staff_shift_note,ST-MUM-02,,"Receipt printer jammed and barcode scanner dead",IT11,medium,1
+SUP023,online_review,ST-BLR-01,3,"Charged extra for paper carry bag at billing",IT12,low,1
+SUP024,online_review,ST-HYD-01,2,"Basement parking closed and gate locked early",IT13,low,1
+SUP025,in_app,ST-PUN-03,2,"Vegetables are wilted and tomatoes look spoiled",IT15,medium,1
+SUP026,online_review,ST-DEL-01,1,"Sold expired yogurt packet from fridge",IT16,high,1
+SUP027,in_app,ST-MUM-02,1,"Found insect inside sealed rice packet",IT17,critical,1
+SUP028,online_review,ST-BLR-01,1,"Peanut allergen warning missing on cookie label",IT18,critical,1
+SUP029,in_app,ST-CHN-01,2,"Tag says 99 rupees but billed 140 at register",IT19,low,1
+SUP030,online_review,ST-HYD-01,2,"Buy one get one discount did not apply on bill",IT20,low,1
+SUP031,in_app,ST-BLR-01,2,"Store brand biscuits taste stale and crumbly",IT21,low,1
+SUP032,online_review,ST-DEL-01,3,"Wish you stocked gluten free pasta and oat milk",IT22,low,1
+SUP033,call_centre_ticket,ST-MUM-02,2,"Courier arrived hours after promised delivery time",IT23,low,1
+SUP034,in_app,ST-BLR-01,2,"Received wrong brand and two items missing from box",IT24,medium,1
+SUP035,online_review,ST-HYD-01,2,"Milk tetra pack arrived crushed and leaking",IT25,medium,1
+SUP036,in_app,ST-DEL-01,1,"Mobile app freezes on login screen every time",IT26,medium,1
+SUP037,call_centre_ticket,ST-BLR-01,1,"UPI transaction failed but bank account debited",IT27,medium,1
+SUP038,call_centre_ticket,ST-CHN-01,2,"Returned item ten days ago still waiting for refund",IT28,medium,1
+SUP039,in_app,ST-MUM-02,3,"Promo coupon code rejected and loyalty points missing",IT29,low,1
+SUP040,in_app,ST-HYD-01,2,"Cashier scanned the same item twice on my receipt",IT30,medium,1
+SUP041,online_review,ST-BLR-01,5,"Everything was great, very clean and helpful",NI01,low,0
+SUP042,in_app,ST-MUM-02,4,"Good store overall, could add more seating",NI02,low,0
+SUP043,online_review,,1,"Click this link to win free crypto gift card",NI03,low,0
+SUP044,online_review,,1,"Programming tutorials and football scores unrelated to shopping",NI03,low,0
+SUP045,in_app,,1,"Car breakdown on national highway unrelated to retail store",NI03,low,0

@@ -518,20 +518,30 @@ export function TestMLPredictionPanel({
               </span>
             )}
           </div>
-          {result.is_low_confidence && (
+          {result.outcome_status === 'irrelevant' ? (
             <div
               role="status"
-              className="flex items-start gap-2.5 p-3 rounded-xl bg-[#B86A1B]/12 border border-[#B86A1B]/35 text-xs text-[#8D4F12]"
+              className="flex items-start gap-2.5 p-4 rounded-xl bg-[#DCE2C4]/50 border border-[#DCE2C4] text-xs text-[#303329]"
+            >
+              <AlertCircle className="w-4 h-4 text-[#5A604D] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                {result.outcome_message ??
+                  "This feedback doesn't appear to describe a retail-related issue. Please submit feedback related to store operations, products, services or customer experience."}
+              </span>
+            </div>
+          ) : result.outcome_status === 'uncertain' || result.is_low_confidence ? (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 p-4 rounded-xl bg-[#B86A1B]/12 border border-[#B86A1B]/35 text-xs text-[#8D4F12]"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                The AI is not completely sure about this message ({Math.round((result.confidence ?? 0) * 100)}% match) and flagged it for a quick human check.
-                {result.suggested_issue_name ? ` Closest match: ${result.suggested_issue_name}.` : ''}
+                {result.outcome_message ??
+                  "We couldn't confidently identify the issue. Please provide more details about the problem."}
               </span>
             </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {/* 1. Predicted Issue Category */}
             <div className="bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl p-3.5 space-y-1">
               <div className="text-[11px] font-medium text-[#5A604D] flex items-center gap-1.5">
@@ -611,6 +621,7 @@ export function TestMLPredictionPanel({
               </p>
             </div>
           </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3.5 py-2.5 rounded-xl bg-[#F1E8C7]/55 border border-[#DCE2C4]">
             <span className="inline-flex items-center gap-1.5 text-[#303329]">
