@@ -34,11 +34,12 @@ export type LanguageCode =
   | 'Marathi (Transliterated)';
 
 export type ActionStatus =
+  | 'Pending'
+  | 'In Progress'
+  | 'Resolved'
   | 'New'
   | 'Under Review'
   | 'Assigned'
-  | 'In Progress'
-  | 'Resolved'
   | 'Rejected';
 
 export type PolicyFlag =

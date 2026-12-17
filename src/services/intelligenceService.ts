@@ -565,6 +565,22 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
     const createdAt = String(act.created_at ?? '');
     const updatedAt = String(act.updated_at ?? createdAt);
     const desc = String(fb?.feedback_text ?? act.action_description ?? '');
+
+    const rawActionDesc = String(act.action_description ?? `Review with ${dept}`);
+    const ownerMatch = rawActionDesc.match(/\[Assigned:\s*([^\]]+)\]/i);
+    const parsedOwner = ownerMatch ? ownerMatch[1].trim() : 'Unassigned';
+    const cleanRecommended = rawActionDesc.replace(/\s*\[Assigned:\s*[^\]]+\]\s*/gi, ' ').trim();
+
+    const rawStatus = String(act.status ?? 'Pending').trim();
+    const normalizedStatus: ActionStatus =
+      rawStatus === 'In Progress'
+        ? 'In Progress'
+        : rawStatus === 'Resolved'
+          ? 'Resolved'
+          : rawStatus === 'Rejected'
+            ? 'Rejected'
+            : 'Pending';
+
     return {
       id: String(act.id),
       issueTitle: String(pred?.issue_type ?? 'Customer Feedback Task'),
@@ -574,9 +590,9 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
       region: normRegion(fb?.region),
       severity: sev,
       department: dept,
-      assignedOwner: `${dept} Lead`,
+      assignedOwner: parsedOwner,
       escalationStatus: sev === 'Critical' || sev === 'High' ? 'Mandatory Escalation' : 'Standard Queue',
-      status: (String(act.status ?? 'New') as ActionStatus),
+      status: normalizedStatus,
       createdAt: createdAt.replace('T', ' ').slice(0, 16),
       updatedAt: updatedAt.replace('T', ' ').slice(0, 16),
       confidence: confPct,
@@ -584,7 +600,7 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
       policyFlag: null,
       evidenceCount: 1,
       evidenceSummary: [desc],
-      recommendedAction: String(act.action_description ?? `Review with ${dept}`),
+      recommendedAction: cleanRecommended || `Review with ${dept}`,
     };
   });
 

@@ -211,36 +211,60 @@ export async function savePredictionToSupabaseDirect(
   let actionId: string | null = null;
   const sevLower = input.severity.toLowerCase();
   if (input.actionable === 1 || sevLower === 'high' || sevLower === 'critical') {
-    const initialStatus = sevLower === 'high' || sevLower === 'critical' ? 'Under Review' : 'New';
-    const actBase = {
-      prediction_id: predRow.id,
-      action_description: input.action_description,
-      assigned_department: input.department,
-      status: initialStatus,
-    };
-    let { data: actRow, error: actErr } = await supabase
-      .from('action_items')
-      .insert({ ...actBase, user_id: userId })
-      .select('*')
-      .single();
-    if (actErr && actErr.message.toLowerCase().includes('user_id')) {
-      const retryAct = await supabase.from('action_items').insert(actBase).select('*').single();
-      actRow = retryAct.data;
-      actErr = retryAct.error;
+    // Check for an existing open action item with identical text, store, and department
+    const existingRecords = await fetchUserRecordsFromSupabaseDirect();
+    if (existingRecords) {
+      const fbMap = new Map(existingRecords.feedback_records.map((r) => [String(r.id), r]));
+      const predMap = new Map(existingRecords.ml_predictions.map((p) => [String(p.id), p]));
+      const normText = input.feedback_text.toLowerCase().replace(/\s+/g, ' ').trim();
+      const normStore = (input.store_id ?? '').trim().toUpperCase();
+
+      const dup = existingRecords.action_items.find((act) => {
+        const st = String(act.status ?? '').toLowerCase();
+        if (st === 'resolved' || st === 'rejected') return false;
+        if (String(act.assigned_department ?? '') !== input.department) return false;
+        const p = predMap.get(String(act.prediction_id));
+        const f = p ? fbMap.get(String(p.feedback_id)) : undefined;
+        const prevText = String(f?.feedback_text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const prevStore = String(f?.store_id ?? '').trim().toUpperCase();
+        return prevText === normText && prevStore === normStore;
+      });
+      if (dup?.id != null) {
+        actionId = String(dup.id);
+      }
     }
 
-    if (actErr) {
-      return {
-        savedToSupabase: false,
-        storageError: actErr.message,
-        supabaseIds: {
-          feedback_id: String(fbRow.id),
-          prediction_id: String(predRow.id),
-          action_id: null,
-        },
+    if (!actionId) {
+      const actBase = {
+        prediction_id: predRow.id,
+        action_description: input.action_description,
+        assigned_department: input.department,
+        status: 'Pending',
       };
+      let { data: actRow, error: actErr } = await supabase
+        .from('action_items')
+        .insert({ ...actBase, user_id: userId })
+        .select('*')
+        .single();
+      if (actErr && actErr.message.toLowerCase().includes('user_id')) {
+        const retryAct = await supabase.from('action_items').insert(actBase).select('*').single();
+        actRow = retryAct.data;
+        actErr = retryAct.error;
+      }
+
+      if (actErr) {
+        return {
+          savedToSupabase: false,
+          storageError: actErr.message,
+          supabaseIds: {
+            feedback_id: String(fbRow.id),
+            prediction_id: String(predRow.id),
+            action_id: null,
+          },
+        };
+      }
+      actionId = actRow ? String(actRow.id) : null;
     }
-    actionId = actRow ? String(actRow.id) : null;
   }
 
   return {
@@ -314,13 +338,19 @@ export async function fetchUserRecordsFromSupabaseDirect(): Promise<RawSupabaseU
   };
 }
 
+export interface ActionItemPatch {
+  status?: ActionStatus;
+  assigned_department?: string;
+  assigned_to?: string;
+}
+
 /**
  * Update an `action_items` row via FastAPI, falling back to direct RLS-enforced Supabase update
  * when the backend cannot reach Supabase over TLS.
  */
 export async function updateSupabaseActionStatus(
   actionId: string,
-  status: ActionStatus
+  statusOrPatch: ActionStatus | ActionItemPatch
 ): Promise<{ ok: boolean; error: string | null }> {
   if (!supabase) return { ok: false, error: 'Supabase not configured.' };
   const { data } = await supabase.auth.getSession();
@@ -329,6 +359,9 @@ export async function updateSupabaseActionStatus(
     return { ok: false, error: 'Authentication session missing.' };
   }
 
+  const patch: ActionItemPatch =
+    typeof statusOrPatch === 'string' ? { status: statusOrPatch } : statusOrPatch;
+
   try {
     const res = await fetch(`/api/v1/supabase/actions/${encodeURIComponent(actionId)}`, {
       method: 'PATCH',
@@ -336,7 +369,7 @@ export async function updateSupabaseActionStatus(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(patch),
     });
 
     if (res.ok) {
@@ -350,9 +383,28 @@ export async function updateSupabaseActionStatus(
     // Fall through to direct Supabase update.
   }
 
+  const directPatch: Record<string, unknown> = {};
+  if (patch.status !== undefined) directPatch.status = patch.status;
+  if (patch.assigned_department !== undefined) directPatch.assigned_department = patch.assigned_department;
+  if (patch.assigned_to !== undefined) {
+    const { data: existing } = await supabase
+      .from('action_items')
+      .select('action_description')
+      .eq('id', actionId)
+      .maybeSingle();
+    const baseDesc = String(existing?.action_description ?? '')
+      .replace(/\s*\[Assigned:\s*[^\]]+\]\s*/g, ' ')
+      .trim();
+    const cleanOwner = patch.assigned_to.trim();
+    directPatch.action_description =
+      cleanOwner && cleanOwner.toLowerCase() !== 'unassigned'
+        ? `${baseDesc} [Assigned: ${cleanOwner}]`.trim()
+        : baseDesc;
+  }
+
   const { error } = await supabase
     .from('action_items')
-    .update({ status })
+    .update(directPatch)
     .eq('id', actionId);
 
   if (error) {

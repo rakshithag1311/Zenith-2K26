@@ -20,14 +20,15 @@ export function SeverityText({ severity, showIcon = true }: { severity: Severity
 
 export function ActionStatusText({ status }: { status: ActionStatus }) {
   const styles: Record<ActionStatus, { color: string; Icon: typeof Clock }> = {
-    New: { color: 'text-[#343D25]', Icon: Info },
+    Pending: { color: 'text-[#B86A1B]', Icon: Clock },
+    'In Progress': { color: 'text-[#343D25]', Icon: Clock },
+    Resolved: { color: 'text-[#2E6F40]', Icon: CheckCircle2 },
+    New: { color: 'text-[#B86A1B]', Icon: Info },
     'Under Review': { color: 'text-[#B86A1B]', Icon: Clock },
     Assigned: { color: 'text-[#6C7838]', Icon: Clock },
-    'In Progress': { color: 'text-[#5D7041]', Icon: Clock },
-    Resolved: { color: 'text-[#2E6F40]', Icon: CheckCircle2 },
     Rejected: { color: 'text-[#5A604D]', Icon: MinusCircle },
   };
-  const { color, Icon } = styles[status];
+  const { color, Icon } = styles[status] ?? styles.Pending;
 
   return (
     <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${color}`}>

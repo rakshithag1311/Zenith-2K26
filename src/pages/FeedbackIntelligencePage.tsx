@@ -261,17 +261,25 @@ export function FeedbackIntelligencePage({
           {/* Feedback Stream Cards */}
           {filtered.length === 0 ? (
             <div className="surface-panel rounded-xl py-16 px-6 text-center">
-              <p className="text-sm font-medium text-[#303329]">No messages match your selected filters.</p>
-              <p className="text-xs text-[#5A604D] mt-1">
-                Clear your filters to see all customer and staff messages.
+              <p className="text-sm font-medium text-[#303329]">
+                {allEntries.length === 0
+                  ? 'No customer or staff feedback saved yet.'
+                  : 'No messages match your selected filters.'}
               </p>
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="mt-4 px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors"
-              >
-                Reset All Filters
-              </button>
+              <p className="text-xs text-[#5A604D] mt-1">
+                {allEntries.length === 0
+                  ? 'Go to Overview and use Try AI Feedback Analysis to add your first message.'
+                  : 'Clear your filters to see all customer and staff messages.'}
+              </p>
+              {allEntries.length > 0 && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="mt-4 px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors"
+                >
+                  Reset All Filters
+                </button>
+              )}
             </div>
           ) : (
             <section className="surface-panel rounded-xl divide-y divide-[#DCE2C4]">

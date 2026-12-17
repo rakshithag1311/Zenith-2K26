@@ -78,6 +78,7 @@ class PredictRequest(BaseModel):
 class ActionPatchRequest(BaseModel):
     status: Optional[str] = None
     assigned_department: Optional[str] = None
+    assigned_to: Optional[str] = None
 
 
 @lru_cache(maxsize=1)
@@ -754,6 +755,7 @@ def patch_supabase_action(
             action_id=action_id,
             status=req.status,
             assigned_department=req.assigned_department,
+            assigned_to=req.assigned_to,
         )
         return {"status": "ok", "action_item": updated}
     except SupabaseRLSBlockedError as exc:

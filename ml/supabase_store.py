@@ -199,21 +199,41 @@ def save_feedback_prediction_and_action(
 
     action_row = None
     if actionable == 1 or str(severity).lower() in {"high", "critical"}:
-        initial_status = "Under Review" if str(severity).lower() in {"high", "critical"} else "New"
-        act_rows = _request_json(
-            f"{url}/rest/v1/action_items",
-            anon_key,
-            access_token=access_token,
-            method="POST",
-            payload={
-                "prediction_id": prediction_id,
-                "action_description": action_description,
-                "assigned_department": department,
-                "status": initial_status,
-            },
-            extra_headers={"Prefer": "return=representation"},
-        )
-        action_row = act_rows[0] if isinstance(act_rows, list) and act_rows else act_rows
+        # Prevent duplicate open action items for the same user, store, department, and feedback
+        existing_records = fetch_user_supabase_records(access_token, user_id)
+        fb_by_id = {str(r.get("id")): r for r in existing_records["feedback_records"]}
+        pred_by_id = {str(p.get("id")): p for p in existing_records["ml_predictions"]}
+        norm_text = " ".join(feedback_text.lower().split())
+        norm_store = (store_id or "").strip().upper()
+
+        for act in existing_records["action_items"]:
+            if str(act.get("status") or "").lower() in {"resolved", "rejected"}:
+                continue
+            if str(act.get("assigned_department") or "") != department:
+                continue
+            prev_pred = pred_by_id.get(str(act.get("prediction_id"))) or {}
+            prev_fb = fb_by_id.get(str(prev_pred.get("feedback_id"))) or {}
+            prev_text = " ".join(str(prev_fb.get("feedback_text") or "").lower().split())
+            prev_store = str(prev_fb.get("store_id") or "").strip().upper()
+            if prev_text == norm_text and prev_store == norm_store:
+                action_row = act
+                break
+
+        if action_row is None:
+            act_rows = _request_json(
+                f"{url}/rest/v1/action_items",
+                anon_key,
+                access_token=access_token,
+                method="POST",
+                payload={
+                    "prediction_id": prediction_id,
+                    "action_description": action_description,
+                    "assigned_department": department,
+                    "status": "Pending",
+                },
+                extra_headers={"Prefer": "return=representation"},
+            )
+            action_row = act_rows[0] if isinstance(act_rows, list) and act_rows else act_rows
 
     return {
         "feedback_record": fb_row,
@@ -277,12 +297,15 @@ def update_action_item_status(
     action_id: str,
     status: Optional[str] = None,
     assigned_department: Optional[str] = None,
+    assigned_to: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Update status / assigned_department on an `action_items` row owned by verified `user_id`."""
+    """Update status / assigned_department / assigned_to on an `action_items` row owned by `user_id`."""
     url, anon_key = get_supabase_config()
     user_records = fetch_user_supabase_records(access_token, user_id)
-    owned_ids = {str(a["id"]) for a in user_records["action_items"] if a.get("id") is not None}
-    if str(action_id) not in owned_ids:
+    owned_map = {
+        str(a["id"]): a for a in user_records["action_items"] if a.get("id") is not None
+    }
+    if str(action_id) not in owned_map:
         raise SupabaseRLSBlockedError(403, "Action item does not belong to the authenticated user.")
 
     patch: Dict[str, Any] = {}
@@ -290,6 +313,16 @@ def update_action_item_status(
         patch["status"] = status
     if assigned_department is not None:
         patch["assigned_department"] = assigned_department
+    if assigned_to is not None:
+        import re
+
+        existing_desc = str(owned_map[str(action_id)].get("action_description") or "")
+        cleaned_desc = re.sub(r"\s*\[Assigned:\s*[^\]]+\]\s*", " ", existing_desc).strip()
+        clean_owner = assigned_to.strip()
+        if clean_owner and clean_owner.lower() != "unassigned":
+            patch["action_description"] = f"{cleaned_desc} [Assigned: {clean_owner}]".strip()
+        else:
+            patch["action_description"] = cleaned_desc
     if not patch:
         return None
 

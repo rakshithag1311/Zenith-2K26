@@ -396,7 +396,7 @@ export default function App() {
       department: alert.suggestedDepartment,
       assignedOwner: `${alert.suggestedDepartment} Lead`,
       escalationStatus: alert.policyFlag ? 'Mandatory Escalation' : 'Escalated',
-      status: 'New',
+      status: 'Pending',
       createdAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
       updatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
       confidence: Math.round(alert.anomalyScore),
@@ -424,7 +424,7 @@ export default function App() {
       department: issue.department,
       assignedOwner: `${issue.department} Lead`,
       escalationStatus: issue.policyMandatoryHigh ? 'Mandatory Escalation' : 'Standard Queue',
-      status: 'New',
+      status: 'Pending',
       createdAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
       updatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
       confidence: issue.actionabilityPct,
@@ -443,8 +443,7 @@ export default function App() {
 
   const handleAssignOwner = (id: string, owner: string) => {
     const item = actionItems.find((a) => a.id === id);
-    const nextStatus: ActionStatus =
-      owner !== 'Unassigned' && item?.status === 'New' ? 'Assigned' : item?.status ?? 'New';
+    const nextStatus: ActionStatus = item?.status ?? 'Pending';
 
     setLocalActionOverrides((prev) => ({
       ...prev,
@@ -457,11 +456,15 @@ export default function App() {
     }));
 
     if (isSupabaseBacked(id)) {
-      void updateSupabaseActionStatus(id, nextStatus).then((res) => {
-        if (!res.ok && res.error) showToast(res.error);
+      void updateSupabaseActionStatus(id, { status: nextStatus, assigned_to: owner }).then((res) => {
+        if (res.ok) {
+          window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
+        } else if (res.error) {
+          showToast(res.error);
+        }
       });
     }
-    showToast(`Updated owner to ${owner}.`);
+    showToast(`Assigned to ${owner}.`);
   };
 
   const handleEscalateAction = (id: string) => {
@@ -481,7 +484,7 @@ export default function App() {
 
   const handleMarkReviewed = (id: string) => {
     const item = actionItems.find((a) => a.id === id);
-    const targetStatus: ActionStatus = item?.status === 'New' ? 'Under Review' : item?.status ?? 'Under Review';
+    const targetStatus: ActionStatus = item?.status === 'Pending' || item?.status === 'New' ? 'In Progress' : item?.status ?? 'In Progress';
 
     setLocalActionOverrides((prev) => ({
       ...prev,

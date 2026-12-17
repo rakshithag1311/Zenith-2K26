@@ -79,13 +79,14 @@ interface ActionCenterPageProps {
   onNavigateOverview?: () => void;
 }
 
-const ALL_STATUSES: ActionStatus[] = [
-  'New',
-  'Under Review',
-  'Assigned',
-  'In Progress',
-  'Resolved',
-  'Rejected',
+const ALL_STATUSES: ActionStatus[] = ['Pending', 'In Progress', 'Resolved'];
+
+const DEPARTMENTS_ONLY: Department[] = [
+  'Store Operations',
+  'Supply Chain',
+  'Merchandising',
+  'Digital',
+  'HR',
 ];
 
 const DEPARTMENTS: ('All' | Department)[] = [
@@ -112,6 +113,7 @@ export function ActionCenterPage({
 }: ActionCenterPageProps) {
   const [statusFilter, setStatusFilter] = useState<'All' | ActionStatus>('All');
   const [deptFilter, setDeptFilter] = useState<'All' | Department>('All');
+  const [userRoleScope, setUserRoleScope] = useState<'manager' | Department>('manager');
   const [severityFilter, setSeverityFilter] = useState<'All' | Severity>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -123,21 +125,30 @@ export function ActionCenterPage({
   const [newSeverity, setNewSeverity] = useState<Severity>('High');
   const [newNextStep, setNewNextStep] = useState('');
 
+  const effectiveDeptFilter: 'All' | Department =
+    userRoleScope === 'manager' ? deptFilter : userRoleScope;
+  const isAuthorisedManager = userRoleScope === 'manager';
+
   const selectedItem = items.find((i) => i.id === selectedId) ?? null;
 
   const regionItems = useMemo(() => {
-    return items.filter((item) => globalRegion === 'all' || item.region === globalRegion);
-  }, [items, globalRegion]);
+    return items.filter((item) => {
+      if (globalRegion !== 'all' && item.region !== globalRegion) return false;
+      if (userRoleScope !== 'manager' && item.department !== userRoleScope) return false;
+      return true;
+    });
+  }, [items, globalRegion, userRoleScope]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return regionItems.filter((item) => {
       if (statusFilter !== 'All' && item.status !== statusFilter) return false;
-      if (deptFilter !== 'All' && item.department !== deptFilter) return false;
+      if (effectiveDeptFilter !== 'All' && item.department !== effectiveDeptFilter) return false;
       if (severityFilter !== 'All' && item.severity !== severityFilter) return false;
       if (
         q &&
         !item.issueTitle.toLowerCase().includes(q) &&
+        !item.description.toLowerCase().includes(q) &&
         !item.storeId.toLowerCase().includes(q) &&
         !item.assignedOwner.toLowerCase().includes(q) &&
         !item.department.toLowerCase().includes(q)
@@ -146,7 +157,7 @@ export function ActionCenterPage({
       }
       return true;
     });
-  }, [regionItems, statusFilter, deptFilter, severityFilter, searchQuery]);
+  }, [regionItems, statusFilter, effectiveDeptFilter, severityFilter, searchQuery]);
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { All: 0 };
@@ -154,11 +165,13 @@ export function ActionCenterPage({
       counts[s] = 0;
     });
     regionItems.forEach((item) => {
+      if (effectiveDeptFilter !== 'All' && item.department !== effectiveDeptFilter) return;
       counts.All += 1;
-      counts[item.status] += 1;
+      const st = ALL_STATUSES.includes(item.status) ? item.status : 'Pending';
+      counts[st] = (counts[st] ?? 0) + 1;
     });
     return counts;
-  }, [regionItems]);
+  }, [regionItems, effectiveDeptFilter]);
 
   const summary = useMemo(() => {
     const open = regionItems.filter((i) => i.status !== 'Resolved' && i.status !== 'Rejected');
@@ -274,37 +287,64 @@ export function ActionCenterPage({
         </button>
       </section>
 
-      {/* 2. Store Teams & Target Reply Times (Click to filter) */}
-      <section className="surface-panel rounded-xl p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* 2. Department Action Inbox & Role-Based Access Switcher */}
+      <section className="surface-panel rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-[#303329]">Store Teams &amp; Reply Times</h2>
+            <h2 className="text-sm font-semibold text-[#303329]">Department Action Inbox</h2>
             <p className="text-xs text-[#5A604D]">
-              Click any team to filter tasks, or see who handles each type of store problem.
+              {isAuthorisedManager
+                ? 'Choose a department inbox below to view its routed issues and assign staff.'
+                : `Scoped view: showing only issues assigned to ${userRoleScope}.`}
             </p>
           </div>
-          {onCreateTask && (
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Add Store Task</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex items-center gap-2 text-xs text-[#5A604D]">
+              <span>Access View:</span>
+              <select
+                aria-label="Select department access role"
+                value={userRoleScope}
+                onChange={(e) => {
+                  const val = e.target.value as 'manager' | Department;
+                  setUserRoleScope(val);
+                  if (val !== 'manager') setDeptFilter(val);
+                }}
+                className="px-2.5 py-1.5 text-xs font-medium text-[#303329] bg-[#F1E8C7]/70 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+              >
+                <option value="manager">Store Manager (All Departments)</option>
+                {DEPARTMENTS_ONLY.map((d) => (
+                  <option key={d} value={d}>
+                    {d} Team Only
+                  </option>
+                ))}
+              </select>
+            </label>
+            {onCreateTask && isAuthorisedManager && (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>Add Store Task</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {TEAM_DIRECTORY.map((team) => {
-            const isSelected = deptFilter === team.department;
+          {TEAM_DIRECTORY.filter((team) => isAuthorisedManager || team.department === userRoleScope).map((team) => {
+            const isSelected = effectiveDeptFilter === team.department;
             const openForTeam = summary.byDept[team.department] ?? 0;
             return (
               <button
                 key={team.department}
                 type="button"
+                disabled={!isAuthorisedManager}
                 onClick={() => setDeptFilter(isSelected ? 'All' : team.department)}
-                className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
+                className={`text-left rounded-xl p-3.5 border transition-colors flex flex-col justify-between gap-2 ${
+                  isAuthorisedManager ? 'cursor-pointer' : 'cursor-default'
+                } ${
                   isSelected
                     ? 'bg-[#DCE2C4]/70 border-[#343D25]'
                     : 'bg-[#F1E8C7]/55 border-[#DCE2C4] hover:border-[#9CA764]'
@@ -369,18 +409,20 @@ export function ActionCenterPage({
               />
             </div>
 
-            <select
-              aria-label="Filter by owning function"
-              value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value as 'All' | Department)}
-              className="px-3 py-1.5 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
-            >
-              {DEPARTMENTS.map((d) => (
-                <option key={d} value={d} className="bg-[#FAF7EC] text-[#303329]">
-                  {d === 'All' ? 'All Teams' : d}
-                </option>
-              ))}
-            </select>
+            {isAuthorisedManager && (
+              <select
+                aria-label="Filter by owning function"
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value as 'All' | Department)}
+                className="px-3 py-1.5 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+              >
+                {DEPARTMENTS.map((d) => (
+                  <option key={d} value={d} className="bg-[#FAF7EC] text-[#303329]">
+                    {d === 'All' ? 'All Departments' : d}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <select
               aria-label="Filter by severity"
@@ -477,17 +519,23 @@ export function ActionCenterPage({
                       <SeverityText severity={item.severity} />
                     </div>
 
-                    <h3 className="text-sm font-semibold text-[#303329] leading-snug">
-                      {item.issueTitle}
-                    </h3>
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-[#5A604D]">Issue Category</div>
+                      <h3 className="text-sm font-semibold text-[#303329] leading-snug">
+                        {item.issueTitle}
+                      </h3>
+                    </div>
 
-                    <p className="text-xs text-[#5A604D] line-clamp-2 leading-relaxed">
-                      {item.description}
-                    </p>
+                    <div className="p-2.5 rounded-lg bg-[#F1E8C7]/55 border border-[#DCE2C4]">
+                      <div className="text-[11px] font-medium text-[#5A604D] mb-0.5">Original Feedback</div>
+                      <p className="text-xs text-[#303329] line-clamp-2 leading-relaxed">
+                        &ldquo;{item.description}&rdquo;
+                      </p>
+                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#F1E8C7] text-[#303329] border border-[#DCE2C4]">
-                        Team: <strong>{item.department}</strong>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#DCE2C4]/70 text-[#303329] border border-[#9CA764]/40">
+                        Department: <strong>{item.department}</strong>
                       </span>
                       <span
                         className={`text-[11px] px-2 py-0.5 rounded-md font-medium ${
@@ -514,10 +562,10 @@ export function ActionCenterPage({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
                         <label className="block text-[11px] text-[#5A604D] mb-1">
-                          Assigned Owner
+                          Assigned Staff
                         </label>
                         <select
-                          aria-label={`Assign owner for ${item.id}`}
+                          aria-label={`Assign staff for ${item.id}`}
                           value={item.assignedOwner}
                           onChange={(e) => onAssignOwner(item.id, e.target.value)}
                           className="w-full px-2.5 py-1.5 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] hover:border-[#9CA764] rounded-md focus:outline-none focus:border-[#343D25]"
@@ -535,11 +583,11 @@ export function ActionCenterPage({
 
                       <div>
                         <label className="block text-[11px] text-[#5A604D] mb-1">
-                          Task Status
+                          Status
                         </label>
                         <select
                           aria-label={`Update status for ${item.id}`}
-                          value={item.status}
+                          value={ALL_STATUSES.includes(item.status) ? item.status : 'Pending'}
                           onChange={(e) => onUpdateStatus(item.id, e.target.value as ActionStatus)}
                           className="w-full px-2.5 py-1.5 text-xs text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] hover:border-[#9CA764] rounded-md focus:outline-none focus:border-[#343D25]"
                         >
@@ -566,14 +614,13 @@ export function ActionCenterPage({
                           <span>Read Message</span>
                         </button>
 
-                        {!item.reviewedBy && (
+                        {item.status === 'Pending' && (
                           <button
                             type="button"
-                            onClick={() => onMarkReviewed(item.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#343D25] bg-[#DCE2C4]/70 hover:bg-[#DCE2C4] rounded-md transition-colors"
+                            onClick={() => onUpdateStatus(item.id, 'In Progress')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#343D25] bg-[#DCE2C4]/70 hover:bg-[#DCE2C4] rounded-md transition-colors cursor-pointer"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Mark Reviewed</span>
+                            <span>Start Work</span>
                           </button>
                         )}
 
@@ -581,9 +628,9 @@ export function ActionCenterPage({
                           <button
                             type="button"
                             onClick={() => onUpdateStatus(item.id, 'Resolved')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-md transition-colors"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-md transition-colors cursor-pointer"
                           >
-                            <span>Mark Fixed</span>
+                            <span>Mark Resolved</span>
                           </button>
                         )}
                       </div>

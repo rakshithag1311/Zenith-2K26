@@ -221,22 +221,6 @@ export function PerformanceAccuracyPage() {
         </div>
       </section>
 
-      {/* Precision Statement Callout */}
-      <div className="px-5 py-3.5 rounded-xl bg-[#FAF7EC] border border-[#DCE2C4] flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
-        <div className="flex items-center gap-2 text-[#5A604D]">
-          <Info className="w-4 h-4 text-[#343D25] shrink-0" />
-          <span>
-            <strong className="text-[#303329]">Official Precision Check:</strong>{' '}
-            <span className="font-mono font-semibold text-[#343D25]">
-              {MODEL_EVAL_SUMMARY.trueActionableEscalations} of {MODEL_EVAL_SUMMARY.totalEscalations} records marked actionable truly needed action ({MODEL_EVAL_SUMMARY.escalationPrecision}%)
-            </span>
-          </span>
-        </div>
-        <span className="text-[11px] text-[#5A604D]">
-          Measured directly by evaluate.py
-        </span>
-      </div>
-
       {/* Real Confusion Matrix + Department Precision & Recall */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-6">
         {/* 4x4 Real Severity Confusion Matrix */}
