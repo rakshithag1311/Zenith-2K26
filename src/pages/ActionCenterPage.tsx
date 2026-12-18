@@ -17,9 +17,11 @@ import {
   ActionItem,
   ActionStatus,
   Department,
+  EmailNotificationInfo,
   RegionId,
   Severity,
 } from '../types/intelligence';
+import { EmailNotificationBadge } from '../components/ui/EmailNotificationBadge';
 import { ActionStatusText, PolicyFlagNote, SeverityText } from '../components/ui/SeverityText';
 import { SlideOverDrawer } from '../components/ui/SlideOverDrawer';
 
@@ -58,6 +60,7 @@ interface ActionCenterPageProps {
     assignedOwner: string;
   }) => void;
   onNavigateOverview?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const ALL_STATUSES: ActionStatus[] = ['Pending', 'In Progress', 'Resolved'];
@@ -75,6 +78,7 @@ export function ActionCenterPage({
   onSaveNotes,
   onCreateTask,
   onNavigateOverview,
+  onOpenSettings,
 }: ActionCenterPageProps) {
   const [statusFilter, setStatusFilter] = useState<'All' | ActionStatus>('All');
   const [deptFilter, setDeptFilter] = useState<'All' | Department>('All');
@@ -85,6 +89,7 @@ export function ActionCenterPage({
 
   const [assigneeDrafts, setAssigneeDrafts] = useState<Record<string, string>>({});
   const [notesDraft, setNotesDraft] = useState('');
+  const [notifOverrides, setNotifOverrides] = useState<Record<string, EmailNotificationInfo>>({});
 
   // Manual Store Task Drawer State
   const [createOpen, setCreateOpen] = useState(false);
@@ -500,7 +505,9 @@ export function ActionCenterPage({
                     {/* Store, Region, Date & Origin Badge */}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#5A604D]">
-                        <span className="text-[#303329] font-semibold">{item.storeId}</span>
+                        <span className="text-[#303329] font-semibold">
+                          {item.storeId || item.storeName || 'Store Unspecified'}
+                        </span>
                         <span>·</span>
                         <span className="font-sans capitalize">{item.region} Region</span>
                         <span>·</span>
@@ -832,7 +839,7 @@ export function ActionCenterPage({
         title={selectedItem ? selectedItem.issueTitle : ''}
         subtitle={
           selectedItem
-            ? `${selectedItem.storeId} (${selectedItem.storeName}) · Routed to ${selectedItem.department}`
+            ? `${selectedItem.storeId ? `${selectedItem.storeId} (${selectedItem.storeName})` : selectedItem.storeName || 'Store Unspecified'} · Routed to ${selectedItem.department}`
             : ''
         }
       >
@@ -881,6 +888,44 @@ export function ActionCenterPage({
                 </div>
               </div>
             </div>
+
+            {selectedItem.emailNotification && (
+              <div className="p-3.5 rounded-lg bg-[#FAF7EC] border border-[#DCE2C4] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium text-[#303329]">
+                    Department Email Alert ({selectedItem.department})
+                  </div>
+                  {selectedItem.feedbackId && (
+                    <div className="text-[11px] font-mono text-[#5A604D] mt-0.5">
+                      Feedback ID: {selectedItem.feedbackId}
+                    </div>
+                  )}
+                </div>
+                <EmailNotificationBadge
+                  notification={
+                    (selectedItem.feedbackId ? notifOverrides[selectedItem.feedbackId] : undefined) ??
+                    selectedItem.emailNotification
+                  }
+                  showDepartment
+                  onOpenSettings={
+                    onOpenSettings
+                      ? () => {
+                          setSelectedId(null);
+                          onOpenSettings();
+                        }
+                      : undefined
+                  }
+                  onUpdated={(updated) => {
+                    if (selectedItem.feedbackId) {
+                      setNotifOverrides((prev) => ({
+                        ...prev,
+                        [selectedItem.feedbackId as string]: updated,
+                      }));
+                    }
+                  }}
+                />
+              </div>
+            )}
 
             <div className="p-4 rounded-lg bg-[#DCE2C4]/45 border border-[#9CA764]/45">
               <div className="text-xs font-semibold text-[#343D25]">Recommended Action</div>

@@ -10,6 +10,9 @@ Run (from Zenith-2K26-main/):
 from __future__ import annotations
 
 import json
+import re
+import threading
+import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -22,6 +25,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from ml.detector import recover_store_ids
+from ml.email_service import (
+    DEPARTMENT_ENV_VARS,
+    build_high_severity_email,
+    get_email_config_status,
+    get_provider_readiness_error,
+    normalize_department,
+    resolve_department_recipient,
+    save_department_email_config,
+    send_email,
+    should_trigger_high_severity_email,
+)
 from ml.insights import (
     CHANNEL_COLORS,
     CHANNEL_TO_UI,
@@ -33,11 +47,15 @@ from ml.insights import (
 from ml.predict import predict_single_with_confidence
 from ml.supabase_store import (
     SupabaseRLSBlockedError,
+    fetch_department_email_settings_from_supabase,
+    fetch_email_notification_by_feedback_id,
     fetch_user_profile,
     fetch_user_supabase_records,
     fetch_workspace_settings,
     save_feedback_prediction_and_action,
     update_action_item_status,
+    upsert_department_email_settings_in_supabase,
+    upsert_email_notification,
     upsert_profile,
     upsert_workspace_settings,
     verify_user_jwt,
@@ -95,6 +113,12 @@ class ActionPatchRequest(BaseModel):
     assigned_department: Optional[str] = None
     assigned_to: Optional[str] = None
     resolution_notes: Optional[str] = None
+
+
+class DepartmentEmailsUpdateRequest(BaseModel):
+    emails: Dict[str, str] = Field(default_factory=dict, description="Mapping of department name or env var to email address")
+    test_mode: Optional[bool] = Field(default=None, description="Enable/disable optional single test recipient mode")
+    alert_test_email: Optional[str] = Field(default=None, description="Optional test recipient email when test_mode=True")
 
 
 @lru_cache(maxsize=1)
@@ -226,13 +250,53 @@ def _norm_region(raw: Any) -> str:
     return val if val in {"south", "west", "north", "east", "central"} else "south"
 
 
+VALID_DEPARTMENTS = {"Store Operations", "Supply Chain", "Merchandising", "Digital", "HR"}
+
+# In-process fallback cache per (user_id, feedback_id) when email_notifications table is absent in Supabase.
+_EMAIL_NOTIF_LOCK = threading.Lock()
+_IN_MEMORY_EMAIL_NOTIFS: Dict[tuple[str, str], Dict[str, Any]] = {}
+
+
+def _norm_store_id(raw: Any) -> str:
+    val = str(raw or "").strip()
+    if val.upper() in {"UNASSIGNED", "STORE", "NONE", "NULL"}:
+        return ""
+    return val
+
+
 def _norm_dept(raw: Any) -> str:
     val = str(raw or "").strip()
     if val == "Store Ops":
         return "Store Operations"
-    if val in {"Store Operations", "Supply Chain", "Merchandising", "Digital", "HR"}:
+    if val in VALID_DEPARTMENTS:
         return val
-    return "Store Operations"
+    if val in {"Needs Manual Review", "None (not actionable)"}:
+        return val
+    return "Needs Manual Review"
+
+
+def _resolve_action_assignment(act: Dict[str, Any], dept: str) -> tuple[str, str, str]:
+    """Return (assigned_owner, clean_description, resolution_notes) consistently."""
+    raw_desc = str(act.get("action_description") or f"Review with {dept}")
+    owner_col = str(act.get("assigned_to") or "").strip()
+    owner_match = re.search(r"\[Assigned:\s*([^\]]+)\]", raw_desc, flags=re.IGNORECASE)
+    notes_match = re.search(r"\[Notes:\s*([^\]]+)\]", raw_desc, flags=re.IGNORECASE)
+
+    if owner_col and owner_col.lower() != "unassigned":
+        assigned_owner = owner_col
+    elif owner_match and owner_match.group(1).strip():
+        assigned_owner = owner_match.group(1).strip()
+    elif dept in VALID_DEPARTMENTS:
+        assigned_owner = f"{dept} Team"
+    else:
+        assigned_owner = "Unassigned"
+
+    notes_col = str(act.get("resolution_notes") or "").strip()
+    resolution_notes = notes_col or (notes_match.group(1).strip() if notes_match else "")
+    clean_desc = re.sub(r"\[Manual Task\]\s*", "", raw_desc, flags=re.IGNORECASE)
+    clean_desc = re.sub(r"\s*\[Assigned:\s*[^\]]+\]\s*", " ", clean_desc, flags=re.IGNORECASE)
+    clean_desc = re.sub(r"\s*\[Notes:\s*[^\]]+\]\s*", " ", clean_desc, flags=re.IGNORECASE).strip()
+    return assigned_owner, (clean_desc or f"Review with {dept}"), resolution_notes
 
 
 def _norm_sev(raw: Any) -> str:
@@ -267,6 +331,8 @@ def _build_user_records_joined(user_records: Dict[str, List[Dict[str, Any]]]) ->
         dept = (
             "Needs Manual Review"
             if issue_type.upper().startswith("UNCERTAIN") or raw_dept == "Needs Manual Review"
+            else "None (not actionable)"
+            if _is_non_issue(issue_type) or raw_dept == "None (not actionable)"
             else _norm_dept(raw_dept)
         )
         joined_feedback.append(
@@ -472,13 +538,134 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
 
     joined_fb, joined_act = _build_user_records_joined(raw_records)
     tax_lookup = _load_taxonomy_lookup()
+    notif_by_fb: Dict[str, Dict[str, Any]] = {
+        str(n.get("feedback_id")): n for n in raw_records.get("email_notifications", []) if n.get("feedback_id")
+    }
+    with _EMAIL_NOTIF_LOCK:
+        for (uid, fb_key), cached_row in _IN_MEMORY_EMAIL_NOTIFS.items():
+            if uid == str(user["id"]) and fb_key not in notif_by_fb:
+                notif_by_fb[fb_key] = cached_row
+
+    def _format_notif_summary(
+        notif: Optional[Dict[str, Any]],
+        *,
+        feedback_id: str,
+        issue_type: str,
+        severity: str,
+        department: str,
+    ) -> Optional[Dict[str, Any]]:
+        outcome_hint = (
+            "irrelevant"
+            if _is_non_issue(issue_type)
+            else "new_retail_review"
+            if issue_type.upper().startswith("UNCERTAIN") or department == "Needs Manual Review"
+            else "recognised"
+        )
+        is_urgent_dept = should_trigger_high_severity_email(outcome_hint, severity, department)
+
+        if not notif:
+            if not is_urgent_dept:
+                return None
+            canon_dept, live_recipient, cfg_err = resolve_department_recipient(department)
+            prov_err = get_provider_readiness_error()
+            effective_err = cfg_err or prov_err or "High-severity email alert has not been sent yet."
+            missing_var = (
+                DEPARTMENT_ENV_VARS.get(canon_dept or department)
+                if not live_recipient
+                else ("RESEND_API_KEY" if prov_err and "RESEND_API_KEY" in prov_err else "EMAIL_FROM" if prov_err and "EMAIL_FROM" in prov_err else None)
+            )
+            return {
+                "feedbackId": str(feedback_id),
+                "status": "failed" if (cfg_err or prov_err) else "pending",
+                "department": canon_dept or department,
+                "recipientEmail": live_recipient,
+                "recipientConfigured": bool(live_recipient),
+                "missingEnvVar": missing_var,
+                "provider": None,
+                "error": effective_err,
+                "attempts": 0,
+                "sentAt": None,
+            }
+
+        status_val = str(notif.get("status") or "pending").lower()
+        dept_name = str(notif.get("assigned_department") or department or "")
+        canon_dept = normalize_department(dept_name) or dept_name
+        if status_val == "sent":
+            return {
+                "feedbackId": str(notif.get("feedback_id") or feedback_id),
+                "status": "sent",
+                "department": dept_name,
+                "recipientEmail": notif.get("recipient_email"),
+                "recipientConfigured": bool(notif.get("recipient_email")),
+                "missingEnvVar": None,
+                "provider": notif.get("provider"),
+                "error": None,
+                "attempts": int(notif.get("attempts") or 1),
+                "sentAt": notif.get("sent_at"),
+            }
+
+        # Check live config status so configuring a missing recipient in Settings immediately updates cards before Retry
+        _, live_recipient, cfg_err = resolve_department_recipient(canon_dept)
+        prov_err = get_provider_readiness_error()
+        stored_recipient = notif.get("recipient_email")
+        effective_recipient = live_recipient or stored_recipient
+        recipient_ready = bool(live_recipient)
+        missing_var = (
+            DEPARTMENT_ENV_VARS.get(canon_dept)
+            if not recipient_ready
+            else ("RESEND_API_KEY" if prov_err and "RESEND_API_KEY" in prov_err else "EMAIL_FROM" if prov_err and "EMAIL_FROM" in prov_err else None)
+        )
+        return {
+            "feedbackId": str(notif.get("feedback_id") or feedback_id),
+            "status": status_val,
+            "department": dept_name,
+            "recipientEmail": effective_recipient,
+            "recipientConfigured": recipient_ready,
+            "missingEnvVar": missing_var,
+            "provider": notif.get("provider"),
+            "error": notif.get("error_message") or cfg_err or prov_err,
+            "attempts": int(notif.get("attempts") or 0),
+            "sentAt": notif.get("sent_at"),
+        }
+
+    action_by_fb: Dict[str, Dict[str, Any]] = {}
+    for item in joined_act:
+        fb_obj = item.get("fb")
+        if fb_obj and fb_obj.get("id") is not None:
+            fb_key = str(fb_obj["id"])
+            if fb_key not in action_by_fb:
+                action_by_fb[fb_key] = item["act"]
 
     # 1. Feedback entries strictly belonging to this user
     feedback_entries = []
     for r in joined_fb:
         fb = r["fb"]
         conf_pct = round(r["confidence"] * 100) if r["confidence"] <= 1.0 else round(r["confidence"])
-        sid = str(fb.get("store_id") or "").strip() or "UNASSIGNED"
+        sid = _norm_store_id(fb.get("store_id"))
+        linked_act = action_by_fb.get(str(fb["id"]))
+        act_dept_raw = (linked_act or {}).get("assigned_department") or r["department"]
+        effective_dept = (
+            "Needs Manual Review"
+            if str(act_dept_raw) == "Needs Manual Review" or r["department"] == "Needs Manual Review"
+            else "None (not actionable)"
+            if str(act_dept_raw) == "None (not actionable)" or r["department"] == "None (not actionable)"
+            else _norm_dept(act_dept_raw)
+        )
+        if linked_act:
+            assigned_owner, _, _ = _resolve_action_assignment(linked_act, effective_dept)
+            act_status = str(linked_act.get("status") or "Pending")
+            act_id = str(linked_act["id"])
+        else:
+            assigned_owner = f"{effective_dept} Team" if effective_dept in VALID_DEPARTMENTS else "Unassigned"
+            act_status = None
+            act_id = None
+        assignment_status = (
+            "Assigned"
+            if effective_dept in VALID_DEPARTMENTS
+            else "Manual Review"
+            if effective_dept == "Needs Manual Review"
+            else "Not Actionable"
+        )
         feedback_entries.append(
             {
                 "id": str(fb["id"]),
@@ -506,19 +693,31 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
                     )
                 ),
                 "storeId": sid,
-                "storeName": f"Store {sid}" if sid != "UNASSIGNED" else "Submitted Feedback",
+                "storeName": f"Store {sid}" if sid else "Store Unspecified",
                 "region": r["region"],
                 "language": "Auto-Detected",
                 "originalText": str(fb.get("feedback_text") or ""),
                 "normalizedText": str(fb.get("feedback_text") or ""),
                 "issueCategory": r["issueType"],
-                "department": r["department"],
+                "department": effective_dept,
+                "assignedDepartment": effective_dept if effective_dept in VALID_DEPARTMENTS else None,
+                "assignedOwner": assigned_owner,
+                "assignmentStatus": assignment_status,
+                "actionId": act_id,
+                "actionStatus": act_status,
                 "severity": r["severity"],
                 "actionable": r["actionable"],
-                "verified": True,
+                "verified": effective_dept != "Needs Manual Review",
                 "confidence": conf_pct,
                 "sentimentScore": -0.5 if r["actionable"] else 0.2,
                 "policyFlag": None,
+                "emailNotification": _format_notif_summary(
+                    notif_by_fb.get(str(fb["id"])),
+                    feedback_id=str(fb["id"]),
+                    issue_type=r["issueType"],
+                    severity=r["severity"],
+                    department=effective_dept,
+                ),
             }
         )
 
@@ -529,31 +728,52 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
         pred = item["pred"] or {}
         fb = item["fb"] or {}
         sev = _norm_sev(pred.get("severity"))
-        dept = _norm_dept(act.get("assigned_department") or pred.get("department"))
+        raw_act_dept = str(act.get("assigned_department") or pred.get("department") or "").strip()
+        dept = _norm_dept(raw_act_dept)
         conf_raw = float(pred.get("confidence") or 0.9)
         conf_pct = round(conf_raw * 100) if conf_raw <= 1.0 else round(conf_raw)
-        sid = str(fb.get("store_id") or "").strip() or "STORE"
+        sid = _norm_store_id(fb.get("store_id"))
+        assigned_owner, clean_desc, res_notes = _resolve_action_assignment(act, dept)
         action_items.append(
             {
                 "id": str(act["id"]),
                 "issueTitle": str(pred.get("issue_type") or "Customer Feedback Task"),
-                "description": str(fb.get("feedback_text") or act.get("action_description") or ""),
+                "description": str(fb.get("feedback_text") or clean_desc),
                 "storeId": sid,
-                "storeName": f"Store {sid}" if sid != "STORE" else "Your Store",
+                "storeName": f"Store {sid}" if sid else "Store Unspecified",
                 "region": _norm_region(fb.get("region")),
                 "severity": sev,
                 "department": dept,
-                "assignedOwner": f"{dept} Lead",
-                "escalationStatus": "Mandatory Escalation" if sev in {"Critical", "High"} else "Standard Queue",
-                "status": str(act.get("status") or "New"),
+                "assignedOwner": assigned_owner,
+                "escalationStatus": (
+                    "Verification Hold"
+                    if dept == "Needs Manual Review"
+                    else "Mandatory Escalation"
+                    if sev in {"Critical", "High"}
+                    else "Standard Queue"
+                ),
+                "status": str(act.get("status") or "Pending"),
                 "createdAt": str(act.get("created_at") or "").replace("T", " ")[:16],
                 "updatedAt": str(act.get("updated_at") or act.get("created_at") or "").replace("T", " ")[:16],
                 "confidence": conf_pct,
-                "verified": True,
+                "verified": dept != "Needs Manual Review",
                 "policyFlag": None,
                 "evidenceCount": 1,
-                "evidenceSummary": [str(fb.get("feedback_text") or act.get("action_description") or "")],
-                "recommendedAction": str(act.get("action_description") or f"Review with {dept}"),
+                "evidenceSummary": [str(fb.get("feedback_text") or clean_desc)],
+                "recommendedAction": clean_desc,
+                "resolutionNotes": res_notes or None,
+                "feedbackId": str(fb.get("id")) if fb.get("id") is not None else None,
+                "emailNotification": (
+                    _format_notif_summary(
+                        notif_by_fb.get(str(fb.get("id"))),
+                        feedback_id=str(fb.get("id")),
+                        issue_type=str(pred.get("issue_type") or ""),
+                        severity=sev,
+                        department=dept,
+                    )
+                    if fb.get("id") is not None
+                    else None
+                ),
             }
         )
 
@@ -586,7 +806,7 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
                 "sampleStoreIds": stores_set[:5],
                 "evidenceQuotes": [
                     {
-                        "storeId": str(r["fb"].get("store_id") or "LIVE"),
+                        "storeId": _norm_store_id(r["fb"].get("store_id")) or "Store Unspecified",
                         "channel": r["channel"],
                         "quote": str(r["fb"].get("feedback_text") or "")[:200],
                         "date": str(r["fb"].get("created_at") or "")[:10],
@@ -735,6 +955,221 @@ def get_shared_reference(authorization: Optional[str] = Header(default=None)) ->
     }
 
 
+def _dispatch_high_severity_email(
+    *,
+    access_token: str,
+    user_id: str,
+    feedback_id: str,
+    feedback_text: str,
+    submitter_role: Optional[str],
+    source_type: Optional[str],
+    issue_category: str,
+    severity: str,
+    actionable: bool,
+    store_id: Optional[str],
+    store_name: Optional[str],
+    region: Optional[str],
+    department: str,
+    submitted_at: str,
+) -> Dict[str, Any]:
+    """Send a high-severity alert email once per feedback_id and persist tracking in Supabase."""
+    cache_key = (str(user_id), str(feedback_id))
+    existing = fetch_email_notification_by_feedback_id(access_token, user_id, str(feedback_id))
+    if not existing:
+        with _EMAIL_NOTIF_LOCK:
+            cached = _IN_MEMORY_EMAIL_NOTIFS.get(cache_key)
+            existing = dict(cached) if cached else None
+    if existing and str(existing.get("status") or "").lower() == "sent":
+        return {
+            "feedbackId": str(feedback_id),
+            "status": "sent",
+            "department": str(existing.get("assigned_department") or department),
+            "recipientEmail": existing.get("recipient_email"),
+            "recipientConfigured": bool(existing.get("recipient_email")),
+            "missingEnvVar": None,
+            "provider": existing.get("provider"),
+            "messageId": existing.get("provider_message_id"),
+            "error": None,
+            "attempts": int(existing.get("attempts") or 1),
+            "sentAt": existing.get("sent_at"),
+            "duplicatePrevented": True,
+        }
+
+    def _cache_local(row_data: Dict[str, Any]) -> None:
+        with _EMAIL_NOTIF_LOCK:
+            _IN_MEMORY_EMAIL_NOTIFS[cache_key] = row_data
+
+    canonical_dept, recipient_email, config_error = resolve_department_recipient(department)
+    dept_label = canonical_dept or str(department)
+    missing_env_var = DEPARTMENT_ENV_VARS.get(dept_label)
+    attempts = int((existing or {}).get("attempts") or 0) + 1
+
+    if config_error or not recipient_email:
+        upsert_email_notification(
+            access_token=access_token,
+            user_id=user_id,
+            feedback_id=str(feedback_id),
+            assigned_department=dept_label,
+            recipient_email=None,
+            status="failed",
+            error_message=config_error,
+            attempts=attempts,
+        )
+        _cache_local(
+            {
+                "feedback_id": str(feedback_id),
+                "assigned_department": dept_label,
+                "recipient_email": None,
+                "status": "failed",
+                "provider": None,
+                "provider_message_id": None,
+                "error_message": config_error,
+                "attempts": attempts,
+                "sent_at": None,
+            }
+        )
+        return {
+            "feedbackId": str(feedback_id),
+            "status": "failed",
+            "department": dept_label,
+            "recipientEmail": None,
+            "recipientConfigured": False,
+            "missingEnvVar": missing_env_var,
+            "provider": None,
+            "messageId": None,
+            "error": config_error,
+            "attempts": attempts,
+            "sentAt": None,
+            "duplicatePrevented": False,
+        }
+
+    subject, text_body, html_body = build_high_severity_email(
+        feedback_id=str(feedback_id),
+        feedback_text=feedback_text,
+        submitter_role=submitter_role,
+        source_type=source_type,
+        issue_category=issue_category,
+        severity=severity,
+        actionable=actionable,
+        store_id=store_id,
+        store_name=store_name,
+        region=region,
+        department=dept_label,
+        submitted_at=submitted_at,
+    )
+
+    upsert_email_notification(
+        access_token=access_token,
+        user_id=user_id,
+        feedback_id=str(feedback_id),
+        assigned_department=dept_label,
+        recipient_email=recipient_email,
+        status="pending",
+        subject=subject,
+        attempts=attempts,
+    )
+
+    send_res = send_email(
+        recipient_email=recipient_email,
+        subject=subject,
+        text_body=text_body,
+        html_body=html_body,
+    )
+
+    if send_res.success:
+        sent_at = datetime.now(timezone.utc).isoformat()
+        upsert_email_notification(
+            access_token=access_token,
+            user_id=user_id,
+            feedback_id=str(feedback_id),
+            assigned_department=dept_label,
+            recipient_email=recipient_email,
+            status="sent",
+            subject=subject,
+            provider=send_res.provider,
+            provider_message_id=send_res.message_id,
+            error_message=None,
+            attempts=attempts,
+            sent_at=sent_at,
+        )
+        _cache_local(
+            {
+                "feedback_id": str(feedback_id),
+                "assigned_department": dept_label,
+                "recipient_email": recipient_email,
+                "status": "sent",
+                "provider": send_res.provider,
+                "provider_message_id": send_res.message_id,
+                "error_message": None,
+                "attempts": attempts,
+                "sent_at": sent_at,
+            }
+        )
+        return {
+            "feedbackId": str(feedback_id),
+            "status": "sent",
+            "department": dept_label,
+            "recipientEmail": recipient_email,
+            "recipientConfigured": True,
+            "missingEnvVar": None,
+            "provider": send_res.provider,
+            "messageId": send_res.message_id,
+            "error": None,
+            "attempts": attempts,
+            "sentAt": sent_at,
+            "duplicatePrevented": False,
+        }
+
+    upsert_email_notification(
+        access_token=access_token,
+        user_id=user_id,
+        feedback_id=str(feedback_id),
+        assigned_department=dept_label,
+        recipient_email=recipient_email,
+        status="failed",
+        subject=subject,
+        provider=send_res.provider,
+        error_message=send_res.error,
+        attempts=attempts,
+        sent_at=None,
+    )
+    _cache_local(
+        {
+            "feedback_id": str(feedback_id),
+            "assigned_department": dept_label,
+            "recipient_email": recipient_email,
+            "status": "failed",
+            "provider": send_res.provider,
+            "provider_message_id": None,
+            "error_message": send_res.error,
+            "attempts": attempts,
+            "sent_at": None,
+        }
+    )
+    err_text = str(send_res.error or "")
+    missing_provider_var = (
+        "RESEND_API_KEY"
+        if "RESEND_API_KEY" in err_text
+        else "EMAIL_FROM"
+        if "EMAIL_FROM" in err_text
+        else None
+    )
+    return {
+        "feedbackId": str(feedback_id),
+        "status": "failed",
+        "department": dept_label,
+        "recipientEmail": recipient_email,
+        "recipientConfigured": True,
+        "missingEnvVar": missing_provider_var,
+        "provider": send_res.provider,
+        "messageId": None,
+        "error": send_res.error,
+        "attempts": attempts,
+        "sentAt": None,
+        "duplicatePrevented": False,
+    }
+
+
 @app.post("/api/v1/predict")
 def predict_single_feedback(
     req: PredictRequest,
@@ -849,7 +1284,16 @@ def predict_single_feedback(
         "savedToSupabase": False,
         "storageError": None,
         "supabaseIds": None,
+        "emailNotification": None,
     }
+
+    resolved_store_name: Optional[str] = None
+    if resolved_sid:
+        sm_name_match = stores_df[stores_df["store_id"].str.upper() == resolved_sid.upper()]
+        if not sm_name_match.empty and "store_name" in sm_name_match.columns:
+            val = str(sm_name_match["store_name"].iloc[0] or "").strip()
+            if val:
+                resolved_store_name = val
 
     if req.save_to_supabase and token and outcome_status != "irrelevant":
         try:
@@ -877,18 +1321,63 @@ def predict_single_feedback(
                 feedback_status="Needs Review" if is_low_conf else ("Routed" if int(pred["actionable"]) == 1 else "Logged"),
             )
             response["savedToSupabase"] = True
+            fb_id = saved["feedback_record"]["id"]
             response["supabaseIds"] = {
-                "feedback_id": saved["feedback_record"]["id"],
+                "feedback_id": fb_id,
                 "prediction_id": saved["ml_prediction"]["id"],
                 "action_id": saved["action_item"]["id"] if saved.get("action_item") else None,
             }
+
+            if should_trigger_high_severity_email(outcome_status, pred["severity"], ui_dept):
+                submitted_at = str(
+                    saved["feedback_record"].get("created_at") or datetime.now(timezone.utc).isoformat()
+                )
+                response["emailNotification"] = _dispatch_high_severity_email(
+                    access_token=token,
+                    user_id=user["id"],
+                    feedback_id=str(fb_id),
+                    feedback_text=req.text,
+                    submitter_role=validated_submitter_role,
+                    source_type=source_type,
+                    issue_category=issue_label,
+                    severity=str(pred["severity"]).capitalize(),
+                    actionable=bool(int(pred["actionable"]) == 1),
+                    store_id=resolved_sid,
+                    store_name=resolved_store_name,
+                    region=resolved_region,
+                    department=ui_dept,
+                    submitted_at=submitted_at,
+                )
         except SupabaseRLSBlockedError as exc:
             response["storageError"] = str(exc)
 
     if auth_role == "customer":
+        notif = response.get("emailNotification")
+        if outcome_status == "irrelevant":
+            confirm_msg = (
+                "Thank you for reaching out. Your message did not appear to describe a store or product issue, "
+                "so it was not forwarded to a store department."
+            )
+        elif notif:
+            if notif.get("status") == "sent":
+                confirm_msg = (
+                    "Thank you for your feedback! Your urgent issue has been received and forwarded "
+                    "to the responsible store team for priority review."
+                )
+            else:
+                confirm_msg = (
+                    "Thank you for your feedback! Your message has been saved to our system, though "
+                    "urgent email forwarding could not be completed at this moment."
+                )
+        elif response["savedToSupabase"]:
+            confirm_msg = "Thank you for your feedback! Our store team has received your message and will review it shortly."
+        else:
+            confirm_msg = "Thank you for your feedback! We received your message."
+
         return {
             "customer_safe": True,
-            "confirmation_message": "Thank you for your feedback! Our store team has received your message and will review it shortly.",
+            "confirmation_message": confirm_msg,
+            "emailRouted": bool(notif and notif.get("status") == "sent"),
             "submitter_role": "customer",
             "source_type": source_type,
             "resolved_store_id": resolved_sid,
@@ -989,3 +1478,237 @@ def put_supabase_settings(
         return {"status": "ok", "settings": saved}
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/notifications/config-status")
+def get_notifications_config_status(authorization: Optional[str] = Header(default=None)) -> dict:
+    """Return non-sensitive email & department recipient configuration status for internal users."""
+    token, user = _require_authenticated_user(authorization)
+    role, _ = _resolve_authenticated_role(user, token)
+    if role == "customer":
+        raise HTTPException(status_code=403, detail="Internal configuration status is restricted.")
+
+    is_manager = role == "manager"
+    status = get_email_config_status(include_recipients=is_manager)
+
+    # Hydrate from Supabase manager table if any dept recipient is unset locally in .env
+    if is_manager:
+        depts = status.get("departments", [])
+        if any(not d.get("directConfigured") for d in depts):
+            supa_map = fetch_department_email_settings_from_supabase(token, user["id"])
+            if supa_map:
+                missing_fill = {
+                    d["department"]: supa_map[d["department"]]
+                    for d in depts
+                    if not d.get("directConfigured") and supa_map.get(d["department"])
+                }
+                if missing_fill:
+                    try:
+                        _, status = save_department_email_config(missing_fill)
+                    except ValueError:
+                        pass
+
+    return status
+
+
+@app.put("/api/v1/notifications/department-emails")
+def update_department_email_settings(
+    req: DepartmentEmailsUpdateRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Validate and securely store department email recipients on the backend."""
+    token, user = _require_authenticated_user(authorization)
+    role, _ = _resolve_authenticated_role(user, token)
+    if role != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can configure department email recipients.")
+
+    try:
+        kwargs: Dict[str, Any] = {}
+        if req.test_mode is not None:
+            kwargs["email_test_mode"] = req.test_mode
+        if req.alert_test_email is not None:
+            kwargs["alert_test_email"] = req.alert_test_email
+        normalized, updated_status = save_department_email_config(req.emails, **kwargs)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved_to_supabase = upsert_department_email_settings_in_supabase(token, user["id"], normalized)
+    return {
+        "status": "ok",
+        "savedToBackendEnv": True,
+        "savedToSupabase": saved_to_supabase,
+        "config": updated_status,
+    }
+
+
+@app.post("/api/v1/notifications/retry-failed")
+def retry_all_failed_email_notifications(authorization: Optional[str] = Header(default=None)) -> dict:
+    """Retry all failed/pending high-severity email notifications for the authenticated user without duplicating sent emails."""
+    token, user = _require_authenticated_user(authorization)
+    try:
+        raw_records = fetch_user_supabase_records(token, user["id"])
+    except SupabaseRLSBlockedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    pred_by_fb = {
+        str(p.get("feedback_id")): p for p in raw_records.get("ml_predictions", []) if p.get("feedback_id") is not None
+    }
+    notif_by_fb = {
+        str(n.get("feedback_id")): n for n in raw_records.get("email_notifications", []) if n.get("feedback_id") is not None
+    }
+    with _EMAIL_NOTIF_LOCK:
+        for (uid, fb_key), cached_row in _IN_MEMORY_EMAIL_NOTIFS.items():
+            if uid == str(user["id"]) and fb_key not in notif_by_fb:
+                notif_by_fb[fb_key] = cached_row
+
+    stores_df = (
+        pd.read_csv(DATA_DIR / "store_master.csv", dtype=str)
+        if (DATA_DIR / "store_master.csv").exists()
+        else None
+    )
+
+    retried = 0
+    sent_count = 0
+    failed_count = 0
+    last_error: Optional[str] = None
+    updated: List[Dict[str, Any]] = []
+
+    for fb_row in raw_records.get("feedback_records", []):
+        fb_id = str(fb_row.get("id") or "")
+        if not fb_id:
+            continue
+        existing = notif_by_fb.get(fb_id)
+        if existing and str(existing.get("status") or "").lower() == "sent":
+            continue
+        pred_row = pred_by_fb.get(fb_id)
+        if not pred_row:
+            continue
+        issue_type = str(pred_row.get("issue_type") or "")
+        dept = str(pred_row.get("department") or "")
+        sev = str(pred_row.get("severity") or "")
+        outcome = (
+            "irrelevant"
+            if _is_non_issue(issue_type)
+            else "new_retail_review"
+            if issue_type.upper().startswith("UNCERTAIN") or dept == "Needs Manual Review"
+            else "recognised"
+        )
+        if not should_trigger_high_severity_email(outcome, sev, dept):
+            continue
+
+        if retried > 0:
+            time.sleep(0.55)
+
+        store_id = _norm_store_id(fb_row.get("store_id")) or None
+        store_name: Optional[str] = None
+        if store_id and stores_df is not None:
+            sm_match = stores_df[stores_df["store_id"].str.upper() == store_id.upper()]
+            if not sm_match.empty and "store_name" in sm_match.columns:
+                val = str(sm_match["store_name"].iloc[0] or "").strip()
+                if val:
+                    store_name = val
+
+        res = _dispatch_high_severity_email(
+            access_token=token,
+            user_id=user["id"],
+            feedback_id=fb_id,
+            feedback_text=str(fb_row.get("feedback_text") or ""),
+            submitter_role=fb_row.get("submitter_role"),
+            source_type=fb_row.get("source_type") or fb_row.get("source"),
+            issue_category=str(pred_row.get("issue_type") or "High Severity Issue"),
+            severity=sev,
+            actionable=bool(pred_row.get("actionable")),
+            store_id=store_id,
+            store_name=store_name,
+            region=fb_row.get("region"),
+            department=normalize_department(dept) or dept,
+            submitted_at=str(fb_row.get("created_at") or datetime.now(timezone.utc).isoformat()),
+        )
+        retried += 1
+        updated.append(res)
+        if res.get("status") == "sent":
+            sent_count += 1
+        else:
+            failed_count += 1
+            if not last_error and res.get("error"):
+                last_error = str(res["error"])
+
+    return {
+        "status": "ok",
+        "retried": retried,
+        "sent": sent_count,
+        "failed": failed_count,
+        "lastError": last_error,
+        "results": updated,
+    }
+
+
+@app.post("/api/v1/notifications/{feedback_id}/retry")
+def retry_high_severity_email_notification(
+    feedback_id: str,
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Safely retry a failed/pending high-severity email notification without duplicating sent emails."""
+    token, user = _require_authenticated_user(authorization)
+    try:
+        raw_records = fetch_user_supabase_records(token, user["id"])
+    except SupabaseRLSBlockedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    fb_row = next(
+        (r for r in raw_records.get("feedback_records", []) if str(r.get("id")) == str(feedback_id)),
+        None,
+    )
+    if not fb_row:
+        raise HTTPException(status_code=404, detail="Feedback record not found for this user.")
+
+    pred_row = next(
+        (p for p in raw_records.get("ml_predictions", []) if str(p.get("feedback_id")) == str(feedback_id)),
+        None,
+    )
+    if not pred_row:
+        raise HTTPException(status_code=404, detail="ML prediction not found for this feedback.")
+
+    issue_type = str(pred_row.get("issue_type") or "")
+    dept = str(pred_row.get("department") or "")
+    sev = str(pred_row.get("severity") or "")
+    outcome = (
+        "irrelevant"
+        if _is_non_issue(issue_type)
+        else "new_retail_review"
+        if issue_type.upper().startswith("UNCERTAIN") or dept == "Needs Manual Review"
+        else "recognised"
+    )
+    if not should_trigger_high_severity_email(outcome, sev, dept):
+        raise HTTPException(
+            status_code=400,
+            detail="Email notifications are only triggered for high-severity recognised department issues.",
+        )
+
+    store_id = _norm_store_id(fb_row.get("store_id")) or None
+    store_name: Optional[str] = None
+    if store_id and (DATA_DIR / "store_master.csv").exists():
+        stores_df = pd.read_csv(DATA_DIR / "store_master.csv", dtype=str)
+        sm_match = stores_df[stores_df["store_id"].str.upper() == store_id.upper()]
+        if not sm_match.empty and "store_name" in sm_match.columns:
+            val = str(sm_match["store_name"].iloc[0] or "").strip()
+            if val:
+                store_name = val
+
+    result = _dispatch_high_severity_email(
+        access_token=token,
+        user_id=user["id"],
+        feedback_id=str(feedback_id),
+        feedback_text=str(fb_row.get("feedback_text") or ""),
+        submitter_role=fb_row.get("submitter_role"),
+        source_type=fb_row.get("source_type") or fb_row.get("source"),
+        issue_category=str(pred_row.get("issue_type") or "High Severity Issue"),
+        severity=sev,
+        actionable=bool(pred_row.get("actionable")),
+        store_id=store_id,
+        store_name=store_name,
+        region=fb_row.get("region"),
+        department=normalize_department(dept) or dept,
+        submitted_at=str(fb_row.get("created_at") or datetime.now(timezone.utc).isoformat()),
+    )
+    return {"status": "ok", "emailNotification": result}

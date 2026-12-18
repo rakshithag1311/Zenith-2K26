@@ -121,6 +121,7 @@ export interface RawSupabaseUserRecords {
   feedback_records: Record<string, unknown>[];
   ml_predictions: Record<string, unknown>[];
   action_items: Record<string, unknown>[];
+  email_notifications?: Record<string, unknown>[];
 }
 
 export interface DirectSavePredictionInput {
@@ -266,18 +267,38 @@ export async function savePredictionToSupabaseDirect(
     }
 
     if (!actionId) {
+      const validDepts = new Set([
+        'Store Operations',
+        'Supply Chain',
+        'Merchandising',
+        'Digital',
+        'HR',
+      ]);
+      const defaultOwner = validDepts.has(input.department)
+        ? `${input.department} Team`
+        : null;
       const actBase = {
         prediction_id: predRow.id,
         action_description: input.action_description,
         assigned_department: input.department,
         status: 'Pending',
       };
+      const actExt = {
+        ...actBase,
+        priority: input.severity,
+        ...(defaultOwner ? { assigned_to: defaultOwner } : {}),
+      };
       let { data: actRow, error: actErr } = await supabase
         .from('action_items')
-        .insert({ ...actBase, user_id: userId })
+        .insert({ ...actExt, user_id: userId })
         .select('*')
         .single();
-      if (actErr && actErr.message.toLowerCase().includes('user_id')) {
+      if (
+        actErr &&
+        (actErr.message.toLowerCase().includes('user_id') ||
+          actErr.message.toLowerCase().includes('assigned_to') ||
+          actErr.message.toLowerCase().includes('priority'))
+      ) {
         const retryAct = await supabase.from('action_items').insert(actBase).select('*').single();
         actRow = retryAct.data;
         actErr = retryAct.error;
@@ -346,7 +367,7 @@ export async function fetchUserRecordsFromSupabaseDirect(): Promise<RawSupabaseU
   }
   const ml_predictions = (predRows ?? []) as Record<string, unknown>[];
   if (ml_predictions.length === 0) {
-    return { userId, feedback_records, ml_predictions: [], action_items: [] };
+    return { userId, feedback_records, ml_predictions: [], action_items: [], email_notifications: [] };
   }
 
   const predIds = ml_predictions.map((p) => p.id).filter((id) => id != null);
@@ -361,11 +382,25 @@ export async function fetchUserRecordsFromSupabaseDirect(): Promise<RawSupabaseU
     throw new Error(`Supabase action_items error: ${actErr.message}`);
   }
 
+  let email_notifications: Record<string, unknown>[] = [];
+  if (fbIds.length > 0) {
+    const { data: notifRows, error: notifErr } = await supabase
+      .from('email_notifications')
+      .select('*')
+      .in('feedback_id', fbIds.map(String))
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (!notifErr && notifRows) {
+      email_notifications = notifRows as Record<string, unknown>[];
+    }
+  }
+
   return {
     userId,
     feedback_records,
     ml_predictions,
     action_items: (actRows ?? []) as Record<string, unknown>[],
+    email_notifications,
   };
 }
 
@@ -416,7 +451,12 @@ export async function updateSupabaseActionStatus(
   }
 
   const directPatch: Record<string, unknown> = {};
-  if (patch.status !== undefined) directPatch.status = patch.status;
+  if (patch.status !== undefined) {
+    directPatch.status = patch.status;
+    if (patch.status === 'Resolved') {
+      directPatch.resolved_at = new Date().toISOString();
+    }
+  }
   if (patch.assigned_department !== undefined) directPatch.assigned_department = patch.assigned_department;
   if (patch.assigned_to !== undefined || patch.resolution_notes !== undefined) {
     const { data: existing } = await supabase
@@ -430,6 +470,9 @@ export async function updateSupabaseActionStatus(
       const cleanOwner = patch.assigned_to.trim();
       if (cleanOwner && cleanOwner.toLowerCase() !== 'unassigned') {
         desc = `${desc} [Assigned: ${cleanOwner}]`.trim();
+        directPatch.assigned_to = cleanOwner;
+      } else {
+        directPatch.assigned_to = null;
       }
     }
     if (patch.resolution_notes !== undefined) {
@@ -437,15 +480,37 @@ export async function updateSupabaseActionStatus(
       const cleanNotes = patch.resolution_notes.trim();
       if (cleanNotes) {
         desc = `${desc} [Notes: ${cleanNotes}]`.trim();
+        directPatch.resolution_notes = cleanNotes;
+      } else {
+        directPatch.resolution_notes = null;
       }
     }
     directPatch.action_description = desc;
   }
 
-  const { error } = await supabase
+  let { error } = await supabase
     .from('action_items')
     .update(directPatch)
     .eq('id', actionId);
+
+  if (error) {
+    const errLower = error.message.toLowerCase();
+    const fallbackPatch = { ...directPatch };
+    let changed = false;
+    for (const optionalCol of ['assigned_to', 'resolution_notes', 'resolved_at'] as const) {
+      if (optionalCol in fallbackPatch && errLower.includes(optionalCol)) {
+        delete fallbackPatch[optionalCol];
+        changed = true;
+      }
+    }
+    if (changed && Object.keys(fallbackPatch).length > 0) {
+      const retry = await supabase
+        .from('action_items')
+        .update(fallbackPatch)
+        .eq('id', actionId);
+      error = retry.error;
+    }
+  }
 
   if (error) {
     return { ok: false, error: `action_items direct update error: ${error.message}` };

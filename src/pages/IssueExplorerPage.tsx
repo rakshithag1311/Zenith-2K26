@@ -610,7 +610,7 @@ export function IssueExplorerPage({
                 <div className="space-y-0.5">
                   <div className="font-semibold text-[#303329]">{entry.originalText}</div>
                   <div className="text-[11px] text-[#5A604D]">
-                    {entry.storeId} · {entry.channel} · {entry.date} · {entry.confidence}% confidence
+                    {entry.storeId || entry.storeName || 'Store Unspecified'} · {entry.channel} · {entry.date} · {entry.confidence}% confidence
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#B86A1B]/15 text-[#8D4F12] shrink-0">
@@ -737,7 +737,7 @@ export function IssueExplorerPage({
                     <div key={rowKey} className="rounded-lg bg-[#F1E8C7]/50 border border-[#DCE2C4] p-3 text-xs space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono font-semibold text-[#343D25]">
-                          {ev.storeId} · {ev.channel} · {ev.date}
+                          {ev.storeId || 'Store Unspecified'} · {ev.channel} · {ev.date}
                         </span>
                         <button
                           type="button"

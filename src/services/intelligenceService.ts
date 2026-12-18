@@ -21,6 +21,7 @@ import {
   DateRangeId,
   DeduplicatedCluster,
   Department,
+  EmailNotificationInfo,
   EmergingAlert,
   FeedbackChannel,
   FeedbackEntry,
@@ -186,6 +187,7 @@ export interface LivePredictResponse {
   resolved_region?: string | null;
   customer_safe?: boolean;
   confirmation_message?: string;
+  emailRouted?: boolean;
   submitter_role?: string;
   source_type?: string;
   savedToSupabase?: boolean;
@@ -195,6 +197,7 @@ export interface LivePredictResponse {
     prediction_id: string;
     action_id?: string | null;
   } | null;
+  emailNotification?: EmailNotificationInfo | null;
 }
 
 export interface TaxonomyItem {
@@ -203,6 +206,27 @@ export interface TaxonomyItem {
   description: string;
   department: Department;
   severityFloor: string;
+}
+
+export interface DepartmentEmailConfigItem {
+  department: Department | string;
+  envVar: string;
+  directConfigured: boolean;
+  configured: boolean;
+  email?: string;
+}
+
+export interface EmailConfigStatusResponse {
+  provider: string;
+  senderConfigured: boolean;
+  usingResendOnboardingSender?: boolean;
+  fromEmail?: string;
+  apiKeyConfigured: boolean;
+  smtpConfigured?: boolean;
+  testMode: boolean;
+  testRecipientConfigured: boolean;
+  testEmail?: string;
+  departments: DepartmentEmailConfigItem[];
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
@@ -333,19 +357,42 @@ function normRegion(raw: unknown): Exclude<RegionId, 'all'> {
   return 'south';
 }
 
+const VALID_DEPARTMENTS = new Set<string>([
+  'Store Operations',
+  'Supply Chain',
+  'Merchandising',
+  'Digital',
+  'HR',
+]);
+
+const DEPT_TO_ENV: Record<string, string> = {
+  'Store Operations': 'DEPT_EMAIL_STORE_OPS',
+  'Supply Chain': 'DEPT_EMAIL_SUPPLY_CHAIN',
+  Merchandising: 'DEPT_EMAIL_MERCHANDISING',
+  Digital: 'DEPT_EMAIL_DIGITAL',
+  HR: 'DEPT_EMAIL_HR',
+};
+
+function normStoreId(raw: unknown): string {
+  const val = String(raw ?? '').trim();
+  if (!val) return '';
+  const up = val.toUpperCase();
+  if (up === 'UNASSIGNED' || up === 'STORE' || up === 'NONE' || up === 'NULL') {
+    return '';
+  }
+  return val;
+}
+
 function normDept(raw: unknown): Department {
   const val = String(raw ?? '').trim();
   if (val === 'Store Ops') return 'Store Operations';
-  if (
-    val === 'Store Operations' ||
-    val === 'Supply Chain' ||
-    val === 'Merchandising' ||
-    val === 'Digital' ||
-    val === 'HR'
-  ) {
-    return val;
+  if (VALID_DEPARTMENTS.has(val)) {
+    return val as Department;
   }
-  return 'Store Operations';
+  if (val === 'Needs Manual Review' || val === 'None (not actionable)') {
+    return val as unknown as Department;
+  }
+  return 'Needs Manual Review' as unknown as Department;
 }
 
 function normSev(raw: unknown): Severity {
@@ -390,7 +437,9 @@ function joinRawSupabaseRecords(raw: RawSupabaseUserRecords) {
     const dept =
       issueType.toUpperCase().startsWith('UNCERTAIN') || rawDept === 'Needs Manual Review'
         ? ('Needs Manual Review' as unknown as Department)
-        : normDept(rawDept);
+        : isNonIssueType(issueType) || rawDept === 'None (not actionable)'
+          ? ('None (not actionable)' as unknown as Department)
+          : normDept(rawDept);
     const confRaw = Number(pred?.confidence ?? 0.9);
     return {
       fb,
@@ -549,13 +598,156 @@ function buildOverviewFromDirectRecords(
 
 function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashboardBundle {
   const { joinedFeedback, joinedActions } = joinRawSupabaseRecords(raw);
+  const notifByFb = new Map<string, Record<string, unknown>>();
+  for (const n of raw.email_notifications ?? []) {
+    if (n.feedback_id != null) {
+      notifByFb.set(String(n.feedback_id), n);
+    }
+  }
+  const formatNotif = (
+    fbId: string,
+    issueType: string,
+    sev: Severity,
+    dept: Department
+  ): EmailNotificationInfo | null => {
+    const n = notifByFb.get(fbId);
+    if (!n) {
+      const upIssue = issueType.toUpperCase();
+      const isUrgentDept =
+        (sev === 'High' || sev === 'Critical') &&
+        VALID_DEPARTMENTS.has(String(dept)) &&
+        !isNonIssueType(issueType) &&
+        !upIssue.startsWith('UNCERTAIN');
+      if (!isUrgentDept) return null;
+      return {
+        feedbackId: fbId,
+        status: 'failed',
+        department: String(dept),
+        recipientEmail: null,
+        recipientConfigured: false,
+        missingEnvVar: DEPT_TO_ENV[String(dept)] ?? null,
+        provider: null,
+        error: `Notification status unavailable or pending dispatch for ${dept}. Configure recipient email in Settings or click Retry.`,
+        attempts: 0,
+        sentAt: null,
+      };
+    }
+    const st = String(n.status ?? 'pending').toLowerCase();
+    const deptName = String(n.assigned_department ?? dept ?? '');
+    const canonDept = normDept(deptName);
+    const hasRecipient = Boolean(n.recipient_email);
+    return {
+      feedbackId: String(n.feedback_id ?? fbId),
+      status: st === 'sent' || st === 'failed' ? st : 'pending',
+      department: deptName,
+      recipientEmail: (n.recipient_email as string | null) ?? null,
+      recipientConfigured: hasRecipient,
+      missingEnvVar: hasRecipient ? null : DEPT_TO_ENV[String(canonDept)] ?? DEPT_TO_ENV[deptName] ?? null,
+      provider: (n.provider as string | null) ?? null,
+      error: (n.error_message as string | null) ?? null,
+      attempts: Number(n.attempts ?? 0),
+      sentAt: (n.sent_at as string | null) ?? null,
+    };
+  };
+
+  const actionByFb = new Map<string, { act: Record<string, unknown>; dept: Department; owner: string; status: ActionStatus }>();
+
+  const actionItems: ActionItem[] = joinedActions.map(({ act, pred, fb }) => {
+    const sev = normSev(pred?.severity);
+    const dept = normDept(act.assigned_department ?? pred?.department);
+    const confRaw = Number(pred?.confidence ?? 0.9);
+    const confPct = confRaw <= 1 ? Math.round(confRaw * 100) : Math.round(confRaw);
+    const sid = normStoreId(fb?.store_id);
+    const createdAt = String(act.created_at ?? '');
+    const updatedAt = String(act.updated_at ?? createdAt);
+    const desc = String(fb?.feedback_text ?? act.action_description ?? '');
+
+    const rawActionDesc = String(act.action_description ?? `Review with ${dept}`);
+    const ownerCol = String(act.assigned_to ?? '').trim();
+    const ownerMatch = rawActionDesc.match(/\[Assigned:\s*([^\]]+)\]/i);
+    const notesMatch = rawActionDesc.match(/\[Notes:\s*([^\]]+)\]/i);
+    const isManual = /\[Manual Task\]/i.test(rawActionDesc) || String(pred?.issue_type ?? '').startsWith('MANUAL:');
+    const parsedOwner =
+      ownerCol && ownerCol.toLowerCase() !== 'unassigned'
+        ? ownerCol
+        : ownerMatch?.[1]?.trim()
+          ? ownerMatch[1].trim()
+          : VALID_DEPARTMENTS.has(String(dept))
+            ? `${dept} Team`
+            : 'Unassigned';
+    const parsedNotes = String(act.resolution_notes ?? '').trim() || (notesMatch ? notesMatch[1].trim() : undefined);
+    const cleanRecommended = rawActionDesc
+      .replace(/\[Manual Task\]\s*/gi, '')
+      .replace(/\s*\[Assigned:\s*[^\]]+\]\s*/gi, ' ')
+      .replace(/\s*\[Notes:\s*[^\]]+\]\s*/gi, ' ')
+      .trim();
+
+    const rawStatus = String(act.status ?? 'Pending').trim();
+    const normalizedStatus: ActionStatus =
+      rawStatus === 'In Progress'
+        ? 'In Progress'
+        : rawStatus === 'Resolved'
+          ? 'Resolved'
+          : rawStatus === 'Rejected'
+            ? 'Rejected'
+            : 'Pending';
+
+    if (fb?.id != null && !actionByFb.has(String(fb.id))) {
+      actionByFb.set(String(fb.id), { act, dept, owner: parsedOwner, status: normalizedStatus });
+    }
+
+    return {
+      id: String(act.id),
+      issueTitle: String(pred?.issue_type ?? 'Customer Feedback Task').replace(/^MANUAL:\s*/i, ''),
+      description: desc.replace(/\[Manual Task\]\s*/gi, '').trim(),
+      storeId: sid,
+      storeName: sid ? `Store ${sid}` : 'Store Unspecified',
+      region: normRegion(fb?.region),
+      severity: sev,
+      department: dept,
+      assignedOwner: parsedOwner,
+      escalationStatus:
+        String(dept) === 'Needs Manual Review'
+          ? 'Verification Hold'
+          : sev === 'Critical' || sev === 'High'
+            ? 'Mandatory Escalation'
+            : 'Standard Queue',
+      status: normalizedStatus,
+      createdAt: createdAt.replace('T', ' ').slice(0, 16),
+      updatedAt: updatedAt.replace('T', ' ').slice(0, 16),
+      confidence: confPct,
+      verified: String(dept) !== 'Needs Manual Review',
+      policyFlag: null,
+      evidenceCount: 1,
+      evidenceSummary: [desc.replace(/\[Manual Task\]\s*/gi, '').trim()],
+      recommendedAction: cleanRecommended || `Review with ${dept}`,
+      resolutionNotes: parsedNotes,
+      isManual,
+      feedbackId: fb?.id != null ? String(fb.id) : null,
+      emailNotification:
+        fb?.id != null
+          ? formatNotif(String(fb.id), String(pred?.issue_type ?? ''), sev, dept)
+          : null,
+    };
+  });
 
   const feedbackEntries: FeedbackEntry[] = joinedFeedback.map((r) => {
     const fb = r.fb;
     const confPct = r.confidence <= 1 ? Math.round(r.confidence * 100) : Math.round(r.confidence);
-    const sid = String(fb.store_id ?? '').trim() || 'UNASSIGNED';
+    const sid = normStoreId(fb.store_id);
     const createdAt = String(fb.created_at ?? '');
     const text = String(fb.feedback_text ?? '');
+    const linked = actionByFb.get(String(fb.id));
+    const effectiveDept = linked?.dept ?? r.department;
+    const isValidDept = VALID_DEPARTMENTS.has(String(effectiveDept));
+    const assignmentStatus: FeedbackEntry['assignmentStatus'] = isValidDept
+      ? 'Assigned'
+      : String(effectiveDept) === 'Needs Manual Review'
+        ? 'Manual Review'
+        : 'Not Actionable';
+    const assignedOwner =
+      linked?.owner ?? (isValidDept ? `${effectiveDept} Team` : 'Unassigned');
+
     return {
       id: String(fb.id),
       timestamp: createdAt.replace('T', ' ').slice(0, 16),
@@ -577,76 +769,25 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
           ? 'call_centre'
           : String(fb.source ?? 'online_review')),
       storeId: sid,
-      storeName: sid !== 'UNASSIGNED' ? `Store ${sid}` : 'Submitted Feedback',
+      storeName: sid ? `Store ${sid}` : 'Store Unspecified',
       region: r.region,
       language: 'English',
       originalText: text,
       normalizedText: text,
       issueCategory: r.issueType,
-      department: r.department,
+      department: effectiveDept,
+      assignedDepartment: isValidDept ? effectiveDept : null,
+      assignedOwner,
+      assignmentStatus,
+      actionId: linked ? String(linked.act.id) : null,
+      actionStatus: linked?.status ?? null,
       severity: r.severity,
       actionable: r.actionable,
-      verified: true,
+      verified: String(effectiveDept) !== 'Needs Manual Review',
       confidence: confPct,
       sentimentScore: r.actionable ? -0.5 : 0.2,
       policyFlag: null,
-    };
-  });
-
-  const actionItems: ActionItem[] = joinedActions.map(({ act, pred, fb }) => {
-    const sev = normSev(pred?.severity);
-    const dept = normDept(act.assigned_department ?? pred?.department);
-    const confRaw = Number(pred?.confidence ?? 0.9);
-    const confPct = confRaw <= 1 ? Math.round(confRaw * 100) : Math.round(confRaw);
-    const sid = String(fb?.store_id ?? '').trim() || 'STORE';
-    const createdAt = String(act.created_at ?? '');
-    const updatedAt = String(act.updated_at ?? createdAt);
-    const desc = String(fb?.feedback_text ?? act.action_description ?? '');
-
-    const rawActionDesc = String(act.action_description ?? `Review with ${dept}`);
-    const ownerMatch = rawActionDesc.match(/\[Assigned:\s*([^\]]+)\]/i);
-    const notesMatch = rawActionDesc.match(/\[Notes:\s*([^\]]+)\]/i);
-    const isManual = /\[Manual Task\]/i.test(rawActionDesc) || String(pred?.issue_type ?? '').startsWith('MANUAL:');
-    const parsedOwner = ownerMatch ? ownerMatch[1].trim() : 'Unassigned';
-    const parsedNotes = notesMatch ? notesMatch[1].trim() : undefined;
-    const cleanRecommended = rawActionDesc
-      .replace(/\[Manual Task\]\s*/gi, '')
-      .replace(/\s*\[Assigned:\s*[^\]]+\]\s*/gi, ' ')
-      .replace(/\s*\[Notes:\s*[^\]]+\]\s*/gi, ' ')
-      .trim();
-
-    const rawStatus = String(act.status ?? 'Pending').trim();
-    const normalizedStatus: ActionStatus =
-      rawStatus === 'In Progress'
-        ? 'In Progress'
-        : rawStatus === 'Resolved'
-          ? 'Resolved'
-          : rawStatus === 'Rejected'
-            ? 'Rejected'
-            : 'Pending';
-
-    return {
-      id: String(act.id),
-      issueTitle: String(pred?.issue_type ?? 'Customer Feedback Task').replace(/^MANUAL:\s*/i, ''),
-      description: desc.replace(/\[Manual Task\]\s*/gi, '').trim(),
-      storeId: sid,
-      storeName: sid !== 'STORE' ? `Store ${sid}` : 'Your Store',
-      region: normRegion(fb?.region),
-      severity: sev,
-      department: dept,
-      assignedOwner: parsedOwner,
-      escalationStatus: sev === 'Critical' || sev === 'High' ? 'Mandatory Escalation' : 'Standard Queue',
-      status: normalizedStatus,
-      createdAt: createdAt.replace('T', ' ').slice(0, 16),
-      updatedAt: updatedAt.replace('T', ' ').slice(0, 16),
-      confidence: confPct,
-      verified: true,
-      policyFlag: null,
-      evidenceCount: 1,
-      evidenceSummary: [desc.replace(/\[Manual Task\]\s*/gi, '').trim()],
-      recommendedAction: cleanRecommended || `Review with ${dept}`,
-      resolutionNotes: parsedNotes,
-      isManual,
+      emailNotification: formatNotif(String(fb.id), r.issueType, r.severity, effectiveDept),
     };
   });
 
@@ -679,7 +820,7 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
         sevDist[r.severity] = (sevDist[r.severity] ?? 0) + 1;
       });
       const storesSet = Array.from(
-        new Set(rows.map((r) => String(r.fb.store_id ?? '').trim()).filter(Boolean))
+        new Set(rows.map((r) => normStoreId(r.fb.store_id)).filter(Boolean))
       ).sort();
       const actCount = rows.filter((r) => r.actionable).length;
       const nonActCount = rows.length - actCount;
@@ -708,7 +849,7 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
         description: issueLabel,
         sampleStoreIds: storesSet.slice(0, 5),
         evidenceQuotes: rows.slice(0, 3).map((r) => ({
-          storeId: String(r.fb.store_id ?? 'UNASSIGNED') || 'UNASSIGNED',
+          storeId: normStoreId(r.fb.store_id) || 'Store Unspecified',
           channel: r.channel,
           quote: String(r.fb.feedback_text ?? '').slice(0, 200),
           date: String(r.fb.created_at ?? '').slice(0, 10),
@@ -1299,6 +1440,160 @@ export async function predictFeedbackLive(input: {
   }
 
   return prediction;
+}
+
+export async function fetchEmailConfigStatusResult(): Promise<{
+  data: EmailConfigStatusResponse | null;
+  error: string | null;
+}> {
+  const { token } = await getAuthContext();
+  if (!token) {
+    return { data: null, error: 'Authentication session missing. Please sign in again.' };
+  }
+  try {
+    const res = await fetch(`${API_BASE}/notifications/config-status`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      parsed = {};
+    }
+    if (!res.ok) {
+      const detail = typeof parsed.detail === 'string' ? parsed.detail : text;
+      return { data: null, error: detail || `Failed to load email settings (HTTP ${res.status}).` };
+    }
+    return { data: parsed as unknown as EmailConfigStatusResponse, error: null };
+  } catch (err) {
+    return {
+      data: null,
+      error: err instanceof Error ? err.message : 'Unable to reach backend email service.',
+    };
+  }
+}
+
+export async function fetchEmailConfigStatus(): Promise<EmailConfigStatusResponse | null> {
+  const res = await fetchEmailConfigStatusResult();
+  return res.data;
+}
+
+export async function saveDepartmentEmailsConfig(
+  emails: Record<string, string>,
+  options?: { testMode?: boolean; alertTestEmail?: string }
+): Promise<{
+  ok: boolean;
+  config?: EmailConfigStatusResponse;
+  savedToSupabase?: boolean;
+  error?: string;
+}> {
+  const { token } = await getAuthContext();
+  if (!token) {
+    return { ok: false, error: 'Authentication session missing. Please sign in again.' };
+  }
+  try {
+    const res = await fetch(`${API_BASE}/notifications/department-emails`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        emails,
+        ...(options?.testMode !== undefined ? { test_mode: options.testMode } : {}),
+        ...(options?.alertTestEmail !== undefined ? { alert_test_email: options.alertTestEmail } : {}),
+      }),
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      parsed = {};
+    }
+    if (!res.ok) {
+      const detail = typeof parsed.detail === 'string' ? parsed.detail : text;
+      return { ok: false, error: detail || `Save failed (HTTP ${res.status})` };
+    }
+    return {
+      ok: true,
+      config: parsed.config as EmailConfigStatusResponse | undefined,
+      savedToSupabase: Boolean(parsed.savedToSupabase),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to reach backend server.',
+    };
+  }
+}
+
+export async function retryEmailNotification(feedbackId: string): Promise<EmailNotificationInfo> {
+  const headers: Record<string, string> = {};
+  const { token } = await getAuthContext();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(`${API_BASE}/notifications/${encodeURIComponent(feedbackId)}/retry`, {
+    method: 'POST',
+    headers,
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    let msg = errText || `Retry failed (${res.status})`;
+    try {
+      const parsed = JSON.parse(errText) as { detail?: string };
+      if (parsed.detail) msg = parsed.detail;
+    } catch {
+      // Keep raw text fallback
+    }
+    throw new Error(msg);
+  }
+  const data = (await res.json()) as { emailNotification: EmailNotificationInfo };
+  window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
+  return data.emailNotification;
+}
+
+export async function retryAllFailedEmailNotifications(): Promise<{
+  retried: number;
+  sent: number;
+  failed: number;
+  lastError: string | null;
+}> {
+  const headers: Record<string, string> = {};
+  const { token } = await getAuthContext();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(`${API_BASE}/notifications/retry-failed`, {
+    method: 'POST',
+    headers,
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    let msg = errText || `Bulk retry failed (${res.status})`;
+    try {
+      const parsed = JSON.parse(errText) as { detail?: string };
+      if (parsed.detail) msg = parsed.detail;
+    } catch {
+      // Keep raw text fallback
+    }
+    throw new Error(msg);
+  }
+  const data = (await res.json()) as {
+    retried: number;
+    sent: number;
+    failed: number;
+    lastError?: string | null;
+  };
+  window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
+  return {
+    retried: Number(data.retried ?? 0),
+    sent: Number(data.sent ?? 0),
+    failed: Number(data.failed ?? 0),
+    lastError: data.lastError ?? null,
+  };
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType = 'text/plain;charset=utf-8') {

@@ -21,7 +21,7 @@ import { IssueExplorerPage } from './pages/IssueExplorerPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PerformanceAccuracyPage } from './pages/PerformanceAccuracyPage';
 import { RegionalReportsPage } from './pages/RegionalReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { SettingsPage, SettingsTab } from './pages/SettingsPage';
 import {
   clearIntelligenceCache,
   downloadTextFile,
@@ -90,6 +90,7 @@ export default function App() {
   const backfilledUsersRef = useRef<Set<string>>(new Set());
 
   const [activePage, setActivePage] = useState<NavPageId>('overview');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('departments');
   const [userRole, setUserRole] = useState<UserRole>('manager');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -109,6 +110,11 @@ export default function App() {
   const [escalatedAlertIds, setEscalatedAlertIds] = useState<string[]>([]);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
+
+  const openSettings = (tab: SettingsTab = 'departments') => {
+    setSettingsTab(tab);
+    setActivePage('settings');
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -672,7 +678,7 @@ export default function App() {
           userName={userName}
           userEmail={userEmail}
           onOpenProfile={() => setProfileOpen(true)}
-          onOpenSettings={() => setActivePage('settings')}
+          onOpenSettings={() => openSettings('departments')}
           onLogout={() => void handleLogout()}
         />
 
@@ -685,7 +691,7 @@ export default function App() {
               userName={userName}
               businessSummary={businessSummary}
               onSelectRegion={setRegion}
-              onNavigate={setActivePage}
+              onNavigate={(p) => (p === 'settings' ? openSettings('departments') : setActivePage(p))}
             />
           )}
 
@@ -693,7 +699,7 @@ export default function App() {
             <FeedbackIntelligencePage
               globalRegion={region}
               userRole={userRole}
-              onNavigate={setActivePage}
+              onNavigate={(p) => (p === 'settings' ? openSettings('departments') : setActivePage(p))}
             />
           )}
 
@@ -701,7 +707,7 @@ export default function App() {
             <EmployeeFeedbackPage
               globalRegion={region}
               userRole={userRole}
-              onNavigate={setActivePage}
+              onNavigate={(p) => (p === 'settings' ? openSettings('departments') : setActivePage(p))}
             />
           )}
 
@@ -740,6 +746,7 @@ export default function App() {
               onSaveNotes={handleSaveNotes}
               onCreateTask={handleCreateTask}
               onNavigateOverview={() => setActivePage('overview')}
+              onOpenSettings={userRole === 'manager' ? () => openSettings('departments') : undefined}
             />
           )}
 
@@ -747,7 +754,9 @@ export default function App() {
             <PerformanceAccuracyPage globalRegion={region} dateRange={dateRange} />
           )}
 
-          {activePage === 'settings' && <SettingsPage onNotify={showToast} />}
+          {activePage === 'settings' && (
+            <SettingsPage onNotify={showToast} initialTab={settingsTab} />
+          )}
         </main>
       </div>
 
@@ -758,7 +767,7 @@ export default function App() {
         userName={userName}
         userEmail={userEmail}
         provider={authProvider}
-        onOpenSettings={() => setActivePage('settings')}
+        onOpenSettings={() => openSettings('departments')}
         onLogout={() => void handleLogout()}
       />
 

@@ -53,6 +53,22 @@ export type PolicyFlag =
   | 'Staff Misconduct'
   | null;
 
+export type EmailNotificationStatus = 'pending' | 'sent' | 'failed';
+
+export interface EmailNotificationInfo {
+  feedbackId: string;
+  status: EmailNotificationStatus;
+  department: string;
+  recipientEmail?: string | null;
+  recipientConfigured?: boolean;
+  missingEnvVar?: string | null;
+  provider?: string | null;
+  error?: string | null;
+  attempts?: number;
+  sentAt?: string | null;
+  duplicatePrevented?: boolean;
+}
+
 export interface FeedbackEntry {
   id: string;
   timestamp: string;
@@ -68,6 +84,11 @@ export interface FeedbackEntry {
   normalizedText: string;
   issueCategory: string;
   department: Department;
+  assignedDepartment?: Department | null;
+  assignedOwner?: string;
+  assignmentStatus?: 'Assigned' | 'Manual Review' | 'Not Actionable';
+  actionId?: string | null;
+  actionStatus?: ActionStatus | null;
   severity: Severity;
   actionable: boolean;
   verified: boolean;
@@ -75,6 +96,7 @@ export interface FeedbackEntry {
   sentimentScore: number; // -1 to 1
   mergedIncidentId?: string;
   policyFlag?: PolicyFlag;
+  emailNotification?: EmailNotificationInfo | null;
 }
 
 export interface IssueCategory {
@@ -183,6 +205,8 @@ export interface ActionItem {
   reviewedBy?: string;
   resolutionNotes?: string;
   isManual?: boolean;
+  feedbackId?: string | null;
+  emailNotification?: EmailNotificationInfo | null;
 }
 
 export interface RegionalTopIssue {

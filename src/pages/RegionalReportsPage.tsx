@@ -205,7 +205,7 @@ export function RegionalReportsPage({
           department: rows[0].department,
           severity: maxSev,
           sampleQuote: rows[0].originalText,
-          stores: Array.from(new Set(rows.map((r) => r.storeId).filter((s) => s !== 'UNASSIGNED'))),
+          stores: Array.from(new Set(rows.map((r) => r.storeId).filter((s) => Boolean(s) && s !== 'UNASSIGNED'))),
         };
       })
       .sort((a, b) => b.count - a.count)
@@ -218,10 +218,11 @@ export function RegionalReportsPage({
     filteredActions
       .filter((a) => a.status !== 'Resolved' && a.status !== 'Rejected')
       .forEach((a) => {
-        const cur = map.get(a.storeId) ?? { open: 0, urgent: 0, region: a.region };
+        const sid = a.storeId || 'Store Unspecified';
+        const cur = map.get(sid) ?? { open: 0, urgent: 0, region: a.region };
         cur.open += 1;
         if (a.severity === 'Critical' || a.severity === 'High') cur.urgent += 1;
-        map.set(a.storeId, cur);
+        map.set(sid, cur);
       });
     return Array.from(map.entries())
       .map(([storeId, stats]) => ({ storeId, ...stats }))
@@ -264,7 +265,7 @@ export function RegionalReportsPage({
       ['Date', 'Store', 'Region', 'Channel', 'Category', 'Department', 'Severity', 'Message'],
       ...filteredFeedback.map((f) => [
         f.date,
-        f.storeId,
+        f.storeId || f.storeName || 'Store Unspecified',
         f.region,
         f.channel,
         f.issueCategory,
@@ -565,7 +566,7 @@ export function RegionalReportsPage({
                   <div key={f.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <div className="min-w-0 space-y-0.5">
                       <div className="font-mono text-[11px] text-[#5A604D]">
-                        <strong className="text-[#343D25]">{f.storeId}</strong> · {f.region} · {f.date} · {f.issueCategory}
+                        <strong className="text-[#343D25]">{f.storeId || f.storeName || 'Store Unspecified'}</strong> · {f.region} · {f.date} · {f.issueCategory}
                       </div>
                       <div className="text-[#303329]">&ldquo;{f.originalText}&rdquo;</div>
                     </div>

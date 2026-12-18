@@ -1,30 +1,41 @@
 import {
+  AlertCircle,
   Building2,
   CheckCircle2,
   Globe2,
   Layers,
+  Loader2,
   Lock,
+  Mail,
   Save,
   ShieldAlert,
   Sliders,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useSharedReference } from '../services/intelligenceService';
+import {
+  EmailConfigStatusResponse,
+  fetchEmailConfigStatusResult,
+  saveDepartmentEmailsConfig,
+  useSharedReference,
+} from '../services/intelligenceService';
 import { loadWorkspaceSettings, saveWorkspaceSettings } from '../services/supabaseDataService';
 import { Department } from '../types/intelligence';
 import { SeverityText } from '../components/ui/SeverityText';
 
-interface SettingsPageProps {
-  onNotify: (msg: string) => void;
-}
-
-type SettingsTab =
+export type SettingsTab =
   | 'stores'
   | 'taxonomy'
   | 'departments'
   | 'severity'
   | 'escalation'
   | 'languages';
+
+interface SettingsPageProps {
+  onNotify: (msg: string) => void;
+  initialTab?: SettingsTab;
+}
+
+const SIMPLE_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 const TABS: { id: SettingsTab; label: string; Icon: typeof Building2 }[] = [
   { id: 'stores', label: 'Store List', Icon: Building2 },
@@ -35,10 +46,16 @@ const TABS: { id: SettingsTab; label: string; Icon: typeof Building2 }[] = [
   { id: 'languages', label: 'Languages', Icon: Globe2 },
 ];
 
-export function SettingsPage({ onNotify }: SettingsPageProps) {
+export function SettingsPage({ onNotify, initialTab }: SettingsPageProps) {
   const { storeMapNodes, taxonomyCategories: issueCategories } = useSharedReference();
-  const [activeTab, setActiveTab] = useState<SettingsTab>('escalation');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'departments');
   const [storeQuery, setStoreQuery] = useState('');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Interactive configurable settings state
   const [minSurgePct, setMinSurgePct] = useState(200);
@@ -73,8 +90,57 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
   );
 
   const [saving, setSaving] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<EmailConfigStatusResponse | null>(null);
+  const [emailConfigLoading, setEmailConfigLoading] = useState(true);
+  const [emailConfigLoadError, setEmailConfigLoadError] = useState<string | null>(null);
+  const [deptEmailInputs, setDeptEmailInputs] = useState<Record<Department, string>>({
+    'Store Operations': '',
+    'Supply Chain': '',
+    Merchandising: '',
+    Digital: '',
+    HR: '',
+  });
+  const [deptEmailsDirty, setDeptEmailsDirty] = useState(false);
+  const [deptEmailErrors, setDeptEmailErrors] = useState<Partial<Record<Department, string>>>({});
+  const [testModeEnabled, setTestModeEnabled] = useState(false);
+  const [testEmailInput, setTestEmailInput] = useState('');
+  const [testEmailError, setTestEmailError] = useState<string | null>(null);
+  const [savingDeptEmails, setSavingDeptEmails] = useState(false);
+  const [deptEmailBanner, setDeptEmailBanner] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const hydrateEmailInputs = (status: EmailConfigStatusResponse | null) => {
+    if (!status) return;
+    setEmailStatus(status);
+    setEmailConfigLoadError(null);
+    setTestModeEnabled(Boolean(status.testMode));
+    if (typeof status.testEmail === 'string') {
+      setTestEmailInput(status.testEmail);
+    }
+    setDeptEmailInputs((prev) => {
+      const next = { ...prev };
+      status.departments.forEach((d) => {
+        if (typeof d.email === 'string' && d.department in next) {
+          next[d.department as Department] = d.email;
+        }
+      });
+      return next;
+    });
+    setDeptEmailsDirty(false);
+  };
+
+  const reloadEmailConfig = async () => {
+    setEmailConfigLoading(true);
+    const res = await fetchEmailConfigStatusResult();
+    setEmailConfigLoading(false);
+    if (res.data) {
+      hydrateEmailInputs(res.data);
+    } else if (res.error) {
+      setEmailConfigLoadError(res.error);
+    }
+  };
 
   useEffect(() => {
+    void reloadEmailConfig();
     loadWorkspaceSettings().then((saved) => {
       if (!saved) return;
       if (typeof saved.min_surge_pct === 'number') setMinSurgePct(saved.min_surge_pct);
@@ -93,22 +159,91 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
     });
   }, []);
 
+  const handleSaveDepartmentEmails = async (): Promise<boolean> => {
+    setDeptEmailBanner(null);
+    setTestEmailError(null);
+    const errors: Partial<Record<Department, string>> = {};
+    const payload: Record<string, string> = {};
+
+    (Object.keys(deptEmailInputs) as Department[]).forEach((dept) => {
+      const trimmed = deptEmailInputs[dept].trim();
+      if (trimmed && !SIMPLE_EMAIL_RE.test(trimmed)) {
+        errors[dept] = `Enter a valid email address for ${dept}.`;
+      } else {
+        payload[dept] = trimmed;
+      }
+    });
+
+    const trimmedTest = testEmailInput.trim();
+    if (trimmedTest && !SIMPLE_EMAIL_RE.test(trimmedTest)) {
+      setTestEmailError('Enter a valid test recipient email address.');
+      setDeptEmailBanner({ ok: false, text: 'Fix the highlighted email address format(s) before saving.' });
+      return false;
+    }
+    if (testModeEnabled && !trimmedTest) {
+      setTestEmailError('Enter a Resend-verified test recipient email before enabling Prototype Test Mode.');
+      setDeptEmailBanner({ ok: false, text: 'Enter a test recipient email before enabling Prototype Test Mode.' });
+      return false;
+    }
+
+    setDeptEmailErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setDeptEmailBanner({ ok: false, text: 'Fix the highlighted email address format(s) before saving.' });
+      return false;
+    }
+
+    setSavingDeptEmails(true);
+    const res = await saveDepartmentEmailsConfig(payload, {
+      testMode: testModeEnabled,
+      alertTestEmail: trimmedTest,
+    });
+    setSavingDeptEmails(false);
+
+    if (res.ok) {
+      if (res.config) {
+        hydrateEmailInputs(res.config);
+      } else {
+        await reloadEmailConfig();
+      }
+      window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
+      const msg = testModeEnabled
+        ? 'Department routing & prototype test inbox saved securely on the backend.'
+        : 'Department receiving email addresses saved securely on the backend.';
+      setDeptEmailBanner({ ok: true, text: msg });
+      onNotify(msg);
+      return true;
+    } else {
+      const errMsg = res.error ?? 'Could not save department email configuration.';
+      setDeptEmailBanner({ ok: false, text: errMsg });
+      onNotify(errMsg);
+      return false;
+    }
+  };
+
   const handleSave = async () => {
     setSaving(true);
-    const res = await saveWorkspaceSettings({
-      min_surge_pct: minSurgePct,
-      min_confidence: minConfidence,
-      dedup_similarity_threshold: dedupSimilarityThreshold,
-      quarantine_unverified: quarantineUnverified,
-      auto_digest_emails: autoDigestEmails,
-      languages,
-      dept_mapping: deptMapping,
-    });
+    const shouldSaveEmails = activeTab === 'departments' || deptEmailsDirty;
+    const [wsRes, emailOk] = await Promise.all([
+      saveWorkspaceSettings({
+        min_surge_pct: minSurgePct,
+        min_confidence: minConfidence,
+        dedup_similarity_threshold: dedupSimilarityThreshold,
+        quarantine_unverified: quarantineUnverified,
+        auto_digest_emails: autoDigestEmails,
+        languages,
+        dept_mapping: deptMapping,
+      }),
+      shouldSaveEmails ? handleSaveDepartmentEmails() : Promise.resolve(true),
+    ]);
     setSaving(false);
-    if (res.ok) {
-      onNotify('Settings saved to Supabase.');
-    } else {
-      onNotify(res.error ?? 'Could not save settings to Supabase.');
+    if (!wsRes.ok) {
+      onNotify(wsRes.error ?? 'Could not save settings to Supabase.');
+    } else if (emailOk) {
+      onNotify(
+        shouldSaveEmails
+          ? 'Settings and department email routing saved.'
+          : 'Settings saved to Supabase.'
+      );
     }
   };
 
@@ -139,11 +274,12 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
 
         <button
           type="button"
+          disabled={saving || savingDeptEmails}
           onClick={handleSave}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] rounded-lg transition-colors whitespace-nowrap shadow-xs"
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#20251C] bg-[#9CA764] hover:bg-[#8E9A57] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shadow-xs cursor-pointer"
         >
           <Save className="w-3.5 h-3.5" />
-          <span>Save Changes</span>
+          <span>{saving ? 'Saving...' : 'Save Changes'}</span>
         </button>
       </div>
 
@@ -237,10 +373,257 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
 
       {activeTab === 'departments' && (
         <section className="surface-panel rounded-xl overflow-hidden">
+          <div className="p-6 bg-[#F1E8C7]/35 border-b border-[#DCE2C4] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#303329]">
+                  <Mail className="w-4 h-4 text-[#343D25]" aria-hidden="true" />
+                  <span>High-Severity Department Email Recipients (Resend Routing)</span>
+                </div>
+                <p className="text-xs text-[#5A604D] mt-0.5">
+                  Configure the receiving email address for each retail department. Saved securely on the backend without modifying source files.
+                </p>
+              </div>
+              {emailStatus && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span
+                    className={`px-2 py-0.5 rounded-full border font-semibold ${
+                      emailStatus.departments.every((d) => d.directConfigured)
+                        ? 'bg-[#2E6F40]/10 border-[#2E6F40]/25 text-[#2E6F40]'
+                        : 'bg-[#B86A1B]/10 border-[#B86A1B]/25 text-[#8D4F12]'
+                    }`}
+                  >
+                    {emailStatus.departments.filter((d) => d.directConfigured).length}/5 Direct Set
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#FAF7EC] border border-[#DCE2C4] text-[#303329]">
+                    Provider: <strong className="uppercase">{emailStatus.provider}</strong>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full border font-medium ${
+                      emailStatus.apiKeyConfigured
+                        ? 'bg-[#2E6F40]/10 border-[#2E6F40]/25 text-[#2E6F40]'
+                        : 'bg-[#B83B33]/10 border-[#B83B33]/25 text-[#B83B33]'
+                    }`}
+                  >
+                    API Key: {emailStatus.apiKeyConfigured ? 'Configured' : 'Missing'}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full border font-medium ${
+                      emailStatus.senderConfigured
+                        ? emailStatus.usingResendOnboardingSender
+                          ? 'bg-[#B86A1B]/10 border-[#B86A1B]/25 text-[#8D4F12]'
+                          : 'bg-[#2E6F40]/10 border-[#2E6F40]/25 text-[#2E6F40]'
+                        : 'bg-[#B83B33]/10 border-[#B83B33]/25 text-[#B83B33]'
+                    }`}
+                  >
+                    Sender:{' '}
+                    {emailStatus.senderConfigured
+                      ? emailStatus.usingResendOnboardingSender
+                        ? `${emailStatus.fromEmail} (Testing Only)`
+                        : emailStatus.fromEmail || 'Verified'
+                      : 'Missing'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#FAF7EC] border border-[#DCE2C4] text-[#5A604D]">
+                    Mode: {emailStatus.testMode ? 'Test Override' : 'Production (Dept Only)'}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {emailConfigLoadError && (
+              <div className="p-3 rounded-lg bg-[#B83B33]/10 border border-[#B83B33]/30 text-xs text-[#B83B33] flex flex-wrap items-center justify-between gap-2">
+                <span>Could not load server email configuration: {emailConfigLoadError}</span>
+                <button
+                  type="button"
+                  onClick={() => void reloadEmailConfig()}
+                  className="px-2.5 py-1 rounded bg-[#FAF7EC] border border-[#DCE2C4] text-[#303329] font-semibold cursor-pointer"
+                >
+                  Reload Status
+                </button>
+              </div>
+            )}
+
+            {emailConfigLoading && !emailStatus && (
+              <div className="flex items-center gap-2 text-xs text-[#5A604D]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                <span>Loading saved department email configuration...</span>
+              </div>
+            )}
+
+            {emailStatus?.usingResendOnboardingSender && (
+              <div className="p-3 rounded-lg bg-[#B86A1B]/10 border border-[#B86A1B]/30 text-xs text-[#8D4F12] flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <strong>Restricted Testing Sender (<code>onboarding@resend.dev</code>):</strong> Production multi-department email delivery is <strong>not</strong> ready yet. Resend allows <code>onboarding@resend.dev</code> to deliver only to your Resend account owner&apos;s verified email address. For multi-department production routing, verify a custom domain at resend.com/domains and set <code>EMAIL_FROM</code> in backend <code>.env</code>.
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              {(
+                emailStatus?.departments ?? [
+                  { department: 'Store Operations', envVar: 'DEPT_EMAIL_STORE_OPS', directConfigured: false, configured: false },
+                  { department: 'Supply Chain', envVar: 'DEPT_EMAIL_SUPPLY_CHAIN', directConfigured: false, configured: false },
+                  { department: 'Merchandising', envVar: 'DEPT_EMAIL_MERCHANDISING', directConfigured: false, configured: false },
+                  { department: 'Digital', envVar: 'DEPT_EMAIL_DIGITAL', directConfigured: false, configured: false },
+                  { department: 'HR', envVar: 'DEPT_EMAIL_HR', directConfigured: false, configured: false },
+                ]
+              ).map((d) => {
+                const deptKey = d.department as Department;
+                const val = deptEmailInputs[deptKey] ?? '';
+                const fieldErr = deptEmailErrors[deptKey];
+                return (
+                  <div
+                    key={d.envVar}
+                    className="p-3.5 rounded-xl bg-[#FAF7EC] border border-[#DCE2C4] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-[#303329]">{d.department}</div>
+                        <div className="font-mono text-[10px] text-[#5A604D]">{d.envVar}</div>
+                      </div>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${
+                          d.directConfigured
+                            ? 'bg-[#2E6F40]/10 border-[#2E6F40]/25 text-[#2E6F40]'
+                            : d.configured
+                              ? 'bg-[#B86A1B]/10 border-[#B86A1B]/25 text-[#8D4F12]'
+                              : 'bg-[#B83B33]/10 border-[#B83B33]/25 text-[#B83B33]'
+                        }`}
+                      >
+                        {d.directConfigured
+                          ? 'Configured'
+                          : d.configured
+                            ? 'Test Recipient'
+                            : 'Missing'}
+                      </span>
+                    </div>
+                    <div>
+                      <label htmlFor={`dept-email-${d.envVar}`} className="sr-only">
+                        {d.department} Receiving Email
+                      </label>
+                      <input
+                        id={`dept-email-${d.envVar}`}
+                        type="email"
+                        value={val}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setDeptEmailsDirty(true);
+                          setDeptEmailInputs((prev) => ({ ...prev, [deptKey]: nextVal }));
+                          if (fieldErr) {
+                            setDeptEmailErrors((prev) => ({ ...prev, [deptKey]: undefined }));
+                          }
+                        }}
+                        placeholder={`Enter ${d.department} email...`}
+                        className={`w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/55 border rounded-lg focus:outline-none focus:border-[#343D25] ${
+                          fieldErr ? 'border-[#B83B33]' : 'border-[#DCE2C4]'
+                        }`}
+                      />
+                      {fieldErr && <p className="text-[11px] text-[#B83B33] mt-1">{fieldErr}</p>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {deptEmailBanner && (
+              <div
+                role="status"
+                className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+                  deptEmailBanner.ok
+                    ? 'bg-[#2E6F40]/10 border-[#2E6F40]/30 text-[#2E6F40]'
+                    : 'bg-[#B83B33]/10 border-[#B83B33]/30 text-[#B83B33]'
+                }`}
+              >
+                {deptEmailBanner.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>{deptEmailBanner.text}</span>
+              </div>
+            )}
+
+            <div className="p-4 rounded-xl bg-[#FAF7EC] border border-[#DCE2C4] space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-[#303329]">
+                    Temporary Prototype Test Mode (Optional Single Inbox)
+                  </div>
+                  <p className="text-[11px] text-[#5A604D] mt-0.5">
+                    When disabled (production default), each department sends strictly to its own configured email. Enable only while testing with Resend&apos;s onboarding sender or a single inbox.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={testModeEnabled}
+                  onClick={() => {
+                    setDeptEmailsDirty(true);
+                    setTestModeEnabled((v) => !v);
+                  }}
+                  className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
+                    testModeEnabled ? 'bg-[#343D25]' : 'bg-[#DCE2C4]'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-[#FAF7EC] shadow-xs transition-transform ${
+                      testModeEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                <div>
+                  <label htmlFor="alert-test-email" className="block text-[11px] font-medium text-[#5A604D] mb-1">
+                    Test Recipient Email (<code>ALERT_TEST_EMAIL</code>)
+                  </label>
+                  <input
+                    id="alert-test-email"
+                    type="email"
+                    value={testEmailInput}
+                    onChange={(e) => {
+                      setDeptEmailsDirty(true);
+                      setTestEmailInput(e.target.value);
+                      if (testEmailError) setTestEmailError(null);
+                    }}
+                    placeholder="Enter your Resend-verified email for testing..."
+                    className={`w-full px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/55 border rounded-lg focus:outline-none focus:border-[#343D25] ${
+                      testEmailError ? 'border-[#B83B33]' : 'border-[#DCE2C4]'
+                    }`}
+                  />
+                  {testEmailError && <p className="text-[11px] text-[#B83B33] mt-1">{testEmailError}</p>}
+                </div>
+                <div className="text-[11px] text-[#5A604D] pt-1 sm:pt-5">
+                  Any department with its own email filled above always overrides this fallback. Turn Test Mode OFF for production delivery.
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <p className="text-[11px] text-[#5A604D]">
+                Provider credentials (<code>RESEND_API_KEY</code>) are stored strictly in backend <code>.env</code> and are never exposed to the browser.
+              </p>
+              <button
+                type="button"
+                disabled={savingDeptEmails}
+                onClick={() => void handleSaveDepartmentEmails()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#FAF7EC] bg-[#343D25] hover:bg-[#20251C] disabled:opacity-55 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                {savingDeptEmails ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>{savingDeptEmails ? 'Saving Emails...' : 'Save Department Emails'}</span>
+              </button>
+            </div>
+          </div>
+
           <div className="p-5 border-b border-[#DCE2C4]">
-            <h2 className="text-base font-semibold text-[#303329]">Who Handles What</h2>
+            <h2 className="text-base font-semibold text-[#303329]">Team Leads &amp; Target Reply Times</h2>
             <p className="text-xs text-[#5A604D] mt-0.5">
-              Default team leads and reply times for urgent issues.
+              Default team leads and SLA targets for urgent issues.
             </p>
           </div>
           <div className="divide-y divide-[#DCE2C4]">

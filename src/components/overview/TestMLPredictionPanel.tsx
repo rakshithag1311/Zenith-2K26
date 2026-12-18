@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useRef, useState } from 'react';
 import { LivePredictResponse, predictFeedbackLive } from '../../services/intelligenceService';
-import { NavPageId, Severity } from '../../types/intelligence';
+import { EmailNotificationInfo, NavPageId, Severity } from '../../types/intelligence';
+import { EmailNotificationBadge } from '../ui/EmailNotificationBadge';
 import { SeverityText } from '../ui/SeverityText';
 import { FeedbackAnalyzerBotIcon } from './OverviewIllustrations';
 
@@ -629,32 +630,60 @@ export function TestMLPredictionPanel({
           )}
 
           {result.outcome_status !== 'irrelevant' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3.5 py-2.5 rounded-xl bg-[#F1E8C7]/55 border border-[#DCE2C4]">
-            <span className="inline-flex items-center gap-1.5 text-[#303329]">
-              <Database className="w-3.5 h-3.5 text-[#343D25]" aria-hidden="true" />
-              {result.savedToSupabase ? (
-                <span className="text-[#2E6F40] font-medium">
-                  Saved to your workspace{result.supabaseIds?.action_id ? ' and added to Take Action' : ''}.
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3.5 py-2.5 rounded-xl bg-[#F1E8C7]/55 border border-[#DCE2C4]">
+                <span className="inline-flex items-center gap-1.5 text-[#303329]">
+                  <Database className="w-3.5 h-3.5 text-[#343D25]" aria-hidden="true" />
+                  {result.savedToSupabase ? (
+                    <span className="text-[#2E6F40] font-medium">
+                      Saved to your workspace{result.supabaseIds?.action_id ? ' and added to Take Action' : ''}.
+                    </span>
+                  ) : result.storageError ? (
+                    <span className="text-[#8D4F12]">
+                      Analysis succeeded, but saving to Supabase was blocked: {result.storageError}
+                    </span>
+                  ) : (
+                    <span className="text-[#5A604D]">Analysis completed.</span>
+                  )}
                 </span>
-              ) : result.storageError ? (
-                <span className="text-[#8D4F12]">
-                  Analysis succeeded, but saving to Supabase was blocked: {result.storageError}
-                </span>
-              ) : (
-                <span className="text-[#5A604D]">Analysis completed.</span>
+                {onNavigate && result.actionable === 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('actions')}
+                    className="inline-flex items-center gap-1 font-semibold text-[#343D25] hover:text-[#20251C] transition-colors cursor-pointer"
+                  >
+                    <span>Open Take Action</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {(result.emailNotification ||
+                (result.outcome_status === 'recognised' &&
+                  ['high', 'critical'].includes((result.severity ?? '').toLowerCase()))) && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#FAF7EC] border border-[#DCE2C4] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#303329]">
+                    Department Email Alert
+                  </span>
+                  {result.emailNotification ? (
+                    <EmailNotificationBadge
+                      notification={result.emailNotification}
+                      showDepartment
+                      onOpenSettings={
+                        userRole === 'manager' && onNavigate ? () => onNavigate('settings') : undefined
+                      }
+                      onUpdated={(updated: EmailNotificationInfo) =>
+                        setResult((prev) => (prev ? { ...prev, emailNotification: updated } : prev))
+                      }
+                    />
+                  ) : (
+                    <span className="text-xs text-[#B83B33]">
+                      Not dispatched ({result.storageError ?? 'Save to Supabase required before sending'})
+                    </span>
+                  )}
+                </div>
               )}
-            </span>
-            {onNavigate && result.actionable === 1 && (
-              <button
-                type="button"
-                onClick={() => onNavigate('actions')}
-                className="inline-flex items-center gap-1 font-semibold text-[#343D25] hover:text-[#20251C] transition-colors cursor-pointer"
-              >
-                <span>Open Take Action</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+            </div>
           )}
         </div>
       )}

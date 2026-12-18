@@ -19,6 +19,7 @@ import {
   UserRole,
 } from '../types/intelligence';
 import { DeduplicationVisualizer } from '../components/ui/DeduplicationVisualizer';
+import { EmailNotificationBadge } from '../components/ui/EmailNotificationBadge';
 import { PolicyFlagNote, SeverityText } from '../components/ui/SeverityText';
 import { SlideOverDrawer } from '../components/ui/SlideOverDrawer';
 import { TestMLPredictionPanel } from '../components/overview/TestMLPredictionPanel';
@@ -307,9 +308,15 @@ export function FeedbackIntelligencePage({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#5A604D]">
-                      <span className="font-mono font-semibold text-[#343D25]">{entry.storeId}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-[#303329] font-medium">{entry.storeName}</span>
+                      {entry.storeId ? (
+                        <>
+                          <span className="font-mono font-semibold text-[#343D25]">{entry.storeId}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#303329] font-medium">{entry.storeName}</span>
+                        </>
+                      ) : (
+                        <span className="text-[#303329] font-medium">{entry.storeName || 'Store Unspecified'}</span>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span className="capitalize">{entry.region}</span>
                       <span aria-hidden="true">/</span>
@@ -366,6 +373,12 @@ export function FeedbackIntelligencePage({
                       <span className="font-semibold text-[#303329]">{entry.issueCategory}</span>
                       <span className="text-[#DCE2C4]">·</span>
                       <span className="text-[#5A604D]">{entry.department}</span>
+                      {entry.assignedOwner && entry.assignedOwner !== 'Unassigned' && (
+                        <>
+                          <span className="text-[#DCE2C4]">·</span>
+                          <span className="text-[#2E6F40] font-medium">Assigned: {entry.assignedOwner}</span>
+                        </>
+                      )}
                       <span className="text-[#DCE2C4]">·</span>
                       <SeverityText severity={entry.severity} />
                       {entry.policyFlag && (
@@ -404,6 +417,24 @@ export function FeedbackIntelligencePage({
                       </span>
                     </div>
                   </div>
+                  {entry.emailNotification && (
+                    <div className="mt-2 pt-2 border-t border-[#DCE2C4]/70 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#5A604D]">
+                        Department Email Alert ({entry.department})
+                      </span>
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <EmailNotificationBadge
+                          notification={entry.emailNotification}
+                          compact
+                          onOpenSettings={
+                            userRole === 'manager' && onNavigate
+                              ? () => onNavigate('settings')
+                              : undefined
+                          }
+                        />
+                      </div>
+                    </div>
+                  )}
                 </article>
               ))}
             </section>
@@ -418,7 +449,7 @@ export function FeedbackIntelligencePage({
         title={selectedEntry ? `${selectedEntry.id} · ${selectedEntry.issueCategory}` : ''}
         subtitle={
           selectedEntry
-            ? `${selectedEntry.storeId} (${selectedEntry.storeName}) · ${selectedEntry.channel} · ${selectedEntry.timestamp}`
+            ? `${selectedEntry.storeId ? `${selectedEntry.storeId} (${selectedEntry.storeName})` : selectedEntry.storeName || 'Store Unspecified'} · ${selectedEntry.channel} · ${selectedEntry.timestamp}`
             : ''
         }
       >
@@ -445,6 +476,47 @@ export function FeedbackIntelligencePage({
                 <div className="text-[11px] text-[#5A604D]">Confirmed Status</div>
                 <div className="text-xs font-medium text-[#303329] mt-1">
                   {selectedEntry.verified ? 'Confirmed by more reports' : 'Held for review'}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pb-4 border-b border-[#DCE2C4]">
+              <div>
+                <div className="text-[11px] text-[#5A604D]">Feedback ID</div>
+                <div className="text-xs font-mono text-[#303329] mt-1 break-all">
+                  {selectedEntry.id}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[#5A604D]">Assigned Department &amp; Owner</div>
+                <div className="text-xs font-semibold text-[#343D25] mt-1">
+                  {selectedEntry.department}
+                  {selectedEntry.assignedOwner && selectedEntry.assignedOwner !== 'Unassigned'
+                    ? ` · ${selectedEntry.assignedOwner}`
+                    : selectedEntry.assignmentStatus === 'Manual Review'
+                      ? ' · Unassigned'
+                      : ''}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[#5A604D]">Urgent Email Notification</div>
+                <div className="mt-1">
+                  <EmailNotificationBadge
+                    notification={selectedEntry.emailNotification}
+                    onOpenSettings={
+                      userRole === 'manager' && onNavigate
+                        ? () => {
+                            setSelectedEntry(null);
+                            onNavigate('settings');
+                          }
+                        : undefined
+                    }
+                    onUpdated={(updated) =>
+                      setSelectedEntry((prev) =>
+                        prev ? { ...prev, emailNotification: updated } : prev
+                      )
+                    }
+                  />
                 </div>
               </div>
             </div>

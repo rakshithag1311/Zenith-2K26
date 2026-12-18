@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -15,20 +16,86 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
+_ENV_FILE_LOCK = threading.Lock()
+
+
+def _format_env_value(value: str) -> str:
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def update_env_file_vars(updates: Dict[str, str], env_path: Optional[Path] = None) -> Path:
+    """Safely update specified key=value entries in `.env` and sync `os.environ`.
+
+    Preserves all existing comments, blank lines, and unrelated keys (such as API secrets).
+    """
+    target = env_path or (ROOT / ".env")
+    clean_updates = {str(k).strip(): str(v).strip() for k, v in updates.items() if str(k).strip()}
+    if not clean_updates:
+        return target
+
+    with _ENV_FILE_LOCK:
+        existing_lines: List[str] = []
+        if target.exists():
+            existing_lines = target.read_text(encoding="utf-8-sig").splitlines()
+
+        replaced = set()
+        new_lines: List[str] = []
+        for raw_line in existing_lines:
+            stripped = raw_line.strip()
+            if stripped and not stripped.startswith("#") and "=" in stripped:
+                k_part = stripped.split("=", 1)[0].strip()
+                if k_part.lower().startswith("export "):
+                    k_part = k_part[7:].strip()
+                if k_part in clean_updates:
+                    new_lines.append(f"{k_part}={_format_env_value(clean_updates[k_part])}")
+                    replaced.add(k_part)
+                    continue
+            new_lines.append(raw_line)
+
+        missing_keys = [k for k in clean_updates if k not in replaced]
+        if missing_keys:
+            if new_lines and new_lines[-1].strip():
+                new_lines.append("")
+            for k in missing_keys:
+                new_lines.append(f"{k}={_format_env_value(clean_updates[k])}")
+
+        content = "\n".join(new_lines) + ("\n" if new_lines else "")
+        target.write_text(content, encoding="utf-8")
+
+        for k, v in clean_updates.items():
+            if v:
+                os.environ[k] = v
+            else:
+                os.environ.pop(k, None)
+
+    return target
 
 
 def _load_env_file() -> Dict[str, str]:
-    """Read key=value pairs from project .env without external dependencies."""
-    env_path = ROOT / ".env"
+    """Read key=value pairs from project .env (and optional .env.local) without external dependencies."""
     values: Dict[str, str] = {}
-    if not env_path.exists():
-        return values
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    for env_path in (ROOT / ".env", ROOT / ".env.local"):
+        if not env_path.exists():
             continue
-        k, v = line.split("=", 1)
-        values[k.strip()] = v.strip().strip('"').strip("'")
+        for raw_line in env_path.read_text(encoding="utf-8-sig").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key = k.strip()
+            if key.lower().startswith("export "):
+                key = key[7:].strip()
+            val = v.strip()
+            if val and val[0] in ('"', "'"):
+                quote_char = val[0]
+                end_idx = val.find(quote_char, 1)
+                val = val[1:end_idx] if end_idx != -1 else val.strip('"').strip("'")
+            else:
+                if " #" in val:
+                    val = val.split(" #", 1)[0].strip()
+                val = val.strip('"').strip("'")
+            values[key] = val
     return values
 
 
@@ -309,19 +376,31 @@ def save_feedback_prediction_and_action(
                 break
 
         if action_row is None:
-            act_rows = _insert_with_optional_user_id(
-                url,
-                anon_key,
-                access_token,
-                "action_items",
-                {
-                    "prediction_id": prediction_id,
-                    "action_description": action_description,
-                    "assigned_department": department,
-                    "status": "Pending",
-                },
-                user_id,
-            )
+            is_valid_dept = department not in {"Needs Manual Review", "None (not actionable)", ""}
+            default_owner = f"{department} Team" if is_valid_dept else None
+            act_base = {
+                "prediction_id": prediction_id,
+                "action_description": action_description,
+                "assigned_department": department,
+                "status": "Pending",
+            }
+            act_ext = {
+                **act_base,
+                "priority": str(severity or "Medium").capitalize(),
+                **({"assigned_to": default_owner} if default_owner else {}),
+            }
+            try:
+                act_rows = _insert_with_optional_user_id(
+                    url, anon_key, access_token, "action_items", act_ext, user_id
+                )
+            except SupabaseRLSBlockedError as exc:
+                err_l = str(exc).lower()
+                if exc.status_code == 400 and ("assigned_to" in err_l or "priority" in err_l):
+                    act_rows = _insert_with_optional_user_id(
+                        url, anon_key, access_token, "action_items", act_base, user_id
+                    )
+                else:
+                    raise
             action_row = act_rows[0] if isinstance(act_rows, list) and act_rows else act_rows
 
     return {
@@ -348,7 +427,7 @@ def fetch_user_supabase_records(access_token: str, user_id: str) -> Dict[str, Li
     ) or []
 
     if not fb_rows:
-        return {"feedback_records": [], "ml_predictions": [], "action_items": []}
+        return {"feedback_records": [], "ml_predictions": [], "action_items": [], "email_notifications": []}
 
     fb_ids = [str(r["id"]) for r in fb_rows if r.get("id") is not None]
     pred_rows = (
@@ -360,8 +439,26 @@ def fetch_user_supabase_records(access_token: str, user_id: str) -> Dict[str, Li
         or []
     )
 
+    notif_rows: List[Dict[str, Any]] = []
+    try:
+        notif_rows = (
+            _request_json(
+                f"{url}/rest/v1/email_notifications?feedback_id={_in_filter(fb_ids)}&select=*&order=created_at.desc&limit=500",
+                anon_key,
+                access_token=access_token,
+            )
+            or []
+        )
+    except SupabaseRLSBlockedError:
+        notif_rows = []
+
     if not pred_rows:
-        return {"feedback_records": fb_rows, "ml_predictions": [], "action_items": []}
+        return {
+            "feedback_records": fb_rows,
+            "ml_predictions": [],
+            "action_items": [],
+            "email_notifications": notif_rows,
+        }
 
     pred_ids = [str(p["id"]) for p in pred_rows if p.get("id") is not None]
     act_rows = (
@@ -377,6 +474,7 @@ def fetch_user_supabase_records(access_token: str, user_id: str) -> Dict[str, Li
         "feedback_records": fb_rows,
         "ml_predictions": pred_rows,
         "action_items": act_rows,
+        "email_notifications": notif_rows,
     }
 
 
@@ -412,11 +510,17 @@ def update_action_item_status(
             clean_owner = assigned_to.strip()
             if clean_owner and clean_owner.lower() != "unassigned":
                 desc = f"{desc} [Assigned: {clean_owner}]".strip()
+                patch["assigned_to"] = clean_owner
+            else:
+                patch["assigned_to"] = None
         if resolution_notes is not None:
             desc = re.sub(r"\s*\[Notes:\s*[^\]]+\]\s*", " ", desc).strip()
             clean_notes = resolution_notes.strip()
             if clean_notes:
                 desc = f"{desc} [Notes: {clean_notes}]".strip()
+                patch["resolution_notes"] = clean_notes
+            else:
+                patch["resolution_notes"] = None
         patch["action_description"] = desc
     if not patch:
         return None
@@ -436,8 +540,13 @@ def update_action_item_status(
             extra_headers={"Prefer": "return=representation"},
         )
     except SupabaseRLSBlockedError as exc:
-        if exc.status_code == 400 and "resolved_at" in str(exc).lower():
-            patch.pop("resolved_at", None)
+        err_l = str(exc).lower()
+        missing_cols = [col for col in ("resolved_at", "assigned_to", "resolution_notes") if col in err_l]
+        if exc.status_code == 400 and missing_cols:
+            for col in missing_cols:
+                patch.pop(col, None)
+            if not patch:
+                return owned_map[str(action_id)]
             rows = _request_json(
                 f"{url}/rest/v1/action_items?id=eq.{encoded_id}",
                 anon_key,
@@ -500,3 +609,132 @@ def upsert_workspace_settings(access_token: str, user_id: str, settings: Dict[st
         extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
     )
     return res[0] if isinstance(res, list) and res else res
+
+
+def fetch_email_notification_by_feedback_id(
+    access_token: str,
+    user_id: str,
+    feedback_id: str,
+) -> Optional[Dict[str, Any]]:
+    """Fetch existing email notification tracking row for `feedback_id` owned by `user_id`."""
+    url, anon_key = get_supabase_config()
+    fid_q = urllib.parse.quote(str(feedback_id), safe="")
+    uid_q = urllib.parse.quote(str(user_id), safe="")
+    try:
+        rows = _request_json(
+            f"{url}/rest/v1/email_notifications?feedback_id=eq.{fid_q}&user_id=eq.{uid_q}&select=*&limit=1",
+            anon_key,
+            access_token=access_token,
+            method="GET",
+        )
+        return rows[0] if isinstance(rows, list) and rows else None
+    except SupabaseRLSBlockedError:
+        return None
+
+
+def upsert_email_notification(
+    access_token: str,
+    user_id: str,
+    feedback_id: str,
+    assigned_department: str,
+    recipient_email: Optional[str],
+    status: str,
+    subject: Optional[str] = None,
+    provider: Optional[str] = None,
+    provider_message_id: Optional[str] = None,
+    error_message: Optional[str] = None,
+    attempts: int = 0,
+    sent_at: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Insert or update an `email_notifications` row keyed by `feedback_id`."""
+    from datetime import datetime, timezone
+
+    url, anon_key = get_supabase_config()
+    payload: Dict[str, Any] = {
+        "user_id": user_id,
+        "feedback_id": str(feedback_id),
+        "assigned_department": assigned_department,
+        "recipient_email": recipient_email,
+        "status": status,
+        "subject": subject,
+        "provider": provider,
+        "provider_message_id": provider_message_id,
+        "error_message": error_message,
+        "attempts": attempts,
+        "sent_at": sent_at,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        res = _request_json(
+            f"{url}/rest/v1/email_notifications?on_conflict=feedback_id",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload=payload,
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+        )
+        return res[0] if isinstance(res, list) and res else res
+    except SupabaseRLSBlockedError:
+        return None
+
+
+def fetch_department_email_settings_from_supabase(
+    access_token: str,
+    user_id: str,
+) -> Optional[Dict[str, str]]:
+    """Best-effort fetch of non-secret department recipient emails from `department_email_settings`."""
+    url, anon_key = get_supabase_config()
+    if not url or not anon_key or not access_token:
+        return None
+    uid_q = urllib.parse.quote(str(user_id), safe="")
+    try:
+        rows = _request_json(
+            f"{url}/rest/v1/department_email_settings?user_id=eq.{uid_q}&select=department,recipient_email",
+            anon_key,
+            access_token=access_token,
+            method="GET",
+        )
+        if isinstance(rows, list):
+            return {
+                str(r["department"]): str(r.get("recipient_email") or "").strip()
+                for r in rows
+                if r.get("department")
+            }
+        return {}
+    except SupabaseRLSBlockedError:
+        return None
+
+
+def upsert_department_email_settings_in_supabase(
+    access_token: str,
+    user_id: str,
+    dept_emails: Dict[str, str],
+) -> bool:
+    """Best-effort sync of non-secret department emails into `department_email_settings`."""
+    from datetime import datetime, timezone
+
+    url, anon_key = get_supabase_config()
+    if not url or not anon_key or not access_token or not dept_emails:
+        return False
+    now_iso = datetime.now(timezone.utc).isoformat()
+    payload = [
+        {
+            "user_id": user_id,
+            "department": dept,
+            "recipient_email": email or None,
+            "updated_at": now_iso,
+        }
+        for dept, email in dept_emails.items()
+    ]
+    try:
+        _request_json(
+            f"{url}/rest/v1/department_email_settings?on_conflict=user_id,department",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload=payload,
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+        )
+        return True
+    except SupabaseRLSBlockedError:
+        return False
