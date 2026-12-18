@@ -1554,8 +1554,8 @@ def predict_single_feedback(
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     """Run real Scikit-learn ML models and save to Supabase under verified user_id."""
-    if not (MODEL_DIR / "issue_type_model.joblib").exists():
-        raise HTTPException(status_code=503, detail="Trained ML models not found in models/.")
+    if not req.text or not req.text.strip():
+        raise HTTPException(status_code=422, detail="Feedback text cannot be empty.")
 
     token = _extract_bearer_token(authorization)
     auth_user: Optional[Dict[str, Any]] = None
@@ -1587,9 +1587,26 @@ def predict_single_feedback(
             }
         ]
     )
-    pred = predict_single_with_confidence(row_df, stores_df, taxonomy_df, MODEL_DIR)
-    suggested_id = pred.get("suggested_issue_type_id") or pred["issue_type_id"]
-    tax_match = taxonomy_df[taxonomy_df["issue_type_id"] == suggested_id].iloc[0]
+    prediction_error: Optional[str] = None
+    try:
+        if not (MODEL_DIR / "issue_type_model.joblib").exists():
+            raise RuntimeError("Trained ML models not found in models/.")
+        pred = predict_single_with_confidence(row_df, stores_df, taxonomy_df, MODEL_DIR)
+        suggested_id = pred.get("suggested_issue_type_id") or pred["issue_type_id"]
+        tax_match = taxonomy_df[taxonomy_df["issue_type_id"] == suggested_id].iloc[0]
+    except Exception as pred_exc:
+        prediction_error = str(pred_exc)
+        pred = {
+            "issue_type_id": "UNCERTAIN",
+            "suggested_issue_type_id": "UNCERTAIN",
+            "severity": "medium",
+            "actionable": 1,
+            "confidence": 0.0,
+            "is_low_confidence": True,
+            "outcome_status": "prediction_failed",
+        }
+        suggested_id = "UNCERTAIN"
+        tax_match = None
 
     recovered_raw = recover_store_ids(row_df, stores_df).iloc[0]
     resolved_sid = normalize_store_id(recovered_raw or clean_req_store) or None
@@ -1604,7 +1621,17 @@ def predict_single_feedback(
     is_low_conf = bool(pred.get("is_low_confidence"))
     outcome_status = str(pred.get("outcome_status") or ("uncertain" if is_low_conf else "recognised"))
     outcome_message: Optional[str] = None
-    if outcome_status == "irrelevant":
+    if outcome_status == "prediction_failed":
+        issue_name = "Needs Review (ML Processing Failed)"
+        owner_fn = "Needs Manual Review"
+        ui_dept = "Needs Manual Review"
+        esc_rule = "Needs Manual Review"
+        issue_label = "UNCERTAIN: Needs Review"
+        outcome_message = (
+            "Your feedback was preserved, but automated ML analysis encountered an error and "
+            "flagged it for manual review."
+        )
+    elif outcome_status == "irrelevant":
         issue_name = "Non-Retail / Irrelevant Input"
         owner_fn = "None (not actionable)"
         ui_dept = "None (not actionable)"
@@ -1661,8 +1688,9 @@ def predict_single_feedback(
         "confidence": pred["confidence"],
         "is_low_confidence": is_low_conf,
         "suggested_issue_type_id": suggested_id,
-        "suggested_issue_name": str(tax_match["issue_type"]),
+        "suggested_issue_name": str(tax_match["issue_type"]) if tax_match is not None else "Needs Review",
         "escalation_rule": esc_rule,
+        "predictionError": prediction_error,
         "resolved_store_id": resolved_sid,
         "store_name": resolved_store_name or "Store Unspecified",
         "store_identification_required": not bool(resolved_sid),
@@ -1703,8 +1731,8 @@ def predict_single_feedback(
                 rating=req.rating,
                 priority=esc_rule,
                 model_version="rt05-tfidf-v1",
-                prediction_status="low_confidence" if is_low_conf else "success",
-                feedback_status="Needs Review" if is_low_conf else ("Routed" if int(pred["actionable"]) == 1 else "Logged"),
+                prediction_status="failed" if prediction_error else ("low_confidence" if is_low_conf else "success"),
+                feedback_status="Needs Review" if (is_low_conf or prediction_error) else ("Routed" if int(pred["actionable"]) == 1 else "Logged"),
                 canonical_issue_id=canon_code,
                 store_group_key=store_group_key,
                 auth_role=auth_role,

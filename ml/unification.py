@@ -88,6 +88,13 @@ def normalize_store_id(raw: Any) -> str:
         candidate = up[6:].strip()
         if candidate and candidate not in PLACEHOLDER_STORE_IDS:
             up = candidate
+    # Canonicalize spaced/underscored store codes like "HYD 024" -> "HYD-024" or "ST BLR 01" -> "ST-BLR-01"
+    m_city = re.fullmatch(r"([A-Z]{3})[\s_]+(\d{2,4})", up)
+    if m_city:
+        return f"{m_city.group(1)}-{m_city.group(2)}"
+    m_st = re.fullmatch(r"ST[\s_]+([A-Z]{3})[\s_]+(\d{2,4})", up)
+    if m_st:
+        return f"ST-{m_st.group(1)}-{m_st.group(2)}"
     return up
 
 

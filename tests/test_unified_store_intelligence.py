@@ -288,6 +288,8 @@ class UnifiedStoreIntelligenceTests(unittest.TestCase):
 
     def test_store_id_normalization_and_pii_stripping(self) -> None:
         self.assertEqual(normalize_store_id("hyd-024"), "HYD-024")
+        self.assertEqual(normalize_store_id("hyd 024"), "HYD-024")
+        self.assertEqual(normalize_store_id("st blr 01"), "ST-BLR-01")
         self.assertEqual(normalize_store_id("UNASSIGNED"), "")
         self.assertEqual(normalize_store_id("STORE"), "")
         self.assertEqual(normalize_store_id(None), "")
@@ -502,6 +504,37 @@ class UnifiedStoreIntelligenceTests(unittest.TestCase):
         self.assertEqual(len(dash["actionItems"]), 3)
         group_keys = {a["storeGroupKey"] for a in dash["actionItems"]}
         self.assertEqual(group_keys, {"HYD-024::IT10", "HYD-024::IT14", "ST-BLR-01::IT10"})
+
+    def test_prediction_failure_still_preserves_submitted_feedback(self) -> None:
+        captured: dict = {}
+
+        def fake_save(**kwargs):
+            captured.update(kwargs)
+            return {
+                "feedback_record": {"id": "fb-fail-1", "created_at": "2026-12-18T12:00:00Z"},
+                "ml_prediction": {"id": "pred-fail-1"},
+                "action_item": None,
+            }
+
+        with mock.patch.object(api_module, "predict_single_with_confidence", side_effect=RuntimeError("Model timeout")), \
+             mock.patch.object(api_module, "save_feedback_prediction_and_action", side_effect=fake_save):
+            res = api_module.predict_single_feedback(
+                PredictRequest(
+                    text="The freezer is not working at HYD-024.",
+                    channel="in_app",
+                    source_type="in_app",
+                    store_id="HYD-024",
+                    save_to_supabase=True,
+                ),
+                authorization=None,
+            )
+
+        self.assertEqual(res["outcome_status"], "prediction_failed")
+        self.assertTrue(res["savedToSupabase"])
+        self.assertEqual(res["predictionError"], "Model timeout")
+        self.assertEqual(captured.get("prediction_status"), "failed")
+        self.assertEqual(captured.get("feedback_status"), "Needs Review")
+        self.assertEqual(captured.get("store_id"), "HYD-024")
 
 
 if __name__ == "__main__":
