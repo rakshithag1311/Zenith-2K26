@@ -34,7 +34,14 @@ SECONDARY_NUMERIC_COLS: List[str] = [
     "pred_is_actionable_cat",
     "pred_is_digital_delivery",
     "can_route",
+    "has_harm_signal",
 ]
+
+HARM_SIGNAL_RE = re.compile(
+    r"\b(allergic|allergy|rashes|food\s*poisoning|stomach\s*(infection|upset|ache)|hospital|stitches|"
+    r"vomiting|ulti|beemar+\w*|pot\s*bighad\w*|potala\s*infection|infection|injured|bleeding|dhakka|assault\w*)\b",
+    re.IGNORECASE,
+)
 
 SEVERITY_RANK: Dict[str, int] = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 NON_ISSUE_TYPES = {"NI01", "NI02", "NI03"}
@@ -73,34 +80,50 @@ def build_taxonomy_maps(taxonomy_df: pd.DataFrame) -> tuple[Dict[str, str], Dict
 
 
 _TYPO_AND_SYNONYM_MAP: tuple[tuple[str, str], ...] = (
-    (r"\bmilkk\b|\bdoodh\b", "milk"),
+    (r"\b(milkk|doodh)\b", "milk"),
     (r"\bloaves\b", "bread"),
-    (r"\bstcok\b|\bstck\b|\binventory\b", "stock"),
-    (r"\bfinishd\b|\bexhausted\b|\bbare\b", "empty out of stock"),
-    (r"\bpaymnt\b|\bpaymet\b|\bamnt\b|\bdebted\b", "payment amount debited"),
+    (r"\bracks?\b", "shelves"),
+    (r"\bno\s+(milk|bread|eggs|butter|sugar|rice|oil|water|stock|bags?)\b", r"out of stock \1"),
+    (r"\b(stcok|stck|inventory)\b", "stock"),
+    (r"\b(finishd|exhausted|bare)\b", "empty out of stock"),
+    (r"\b(paymnt|paymet|amnt|debted)\b", "payment amount debited"),
     (r"\bfaild\b", "failed"),
-    (r"\brecipt\b|\breciept\b|\binvoice\b", "receipt bill"),
+    (r"\b(recipt|reciept|invoice)\b", "receipt bill"),
     (r"\bprintr\b", "printer"),
-    (r"\bjamd\b|\bjammd\b", "jammed"),
-    (r"\bfreezr\b|\bfrezer\b|\bfreeze\b|\brefrigeration\b|\bapparatus\b", "freezer chiller"),
-    (r"\bchillr\b", "chiller"),
-    (r"\bwrking\b", "working"),
-    (r"\bmeltng\b|\bthawing\b", "melting"),
-    (r"\bwashrom\b|\brestroom\b|\btoilet\b", "washroom"),
-    (r"\bsmel\b|\bodou?r\b|\bstench\b", "foul smell"),
-    (r"\bsanitation\b|\babominable\b", "hygiene dirty"),
+    (r"\b(jamd|jammd)\b", "jammed"),
+    (r"\b(freezr|frezer|frezr|frzer|freeze|refrigeration|apparatus)\b", "freezer chiller"),
+    (r"\b(chillr|chiler)\b", "chiller"),
+    (r"\bcoolng\b", "cooling"),
+    (r"\b(wrking|wrkng)\b", "working"),
+    (r"\bnt\b", "not"),
+    (r"\bws\b", "was"),
+    (r"\bvry\b", "very"),
+    (r"\b(cashir|casheir|cahier)\b", "cashier"),
+    (r"\brde\b", "rude"),
+    (r"\b(checkut|chkout|checout)\b", "checkout"),
+    (r"\b(meltng|thawing)\b", "melting"),
+    (r"\b(washrom|restroom|toilet)\b", "washroom"),
+    (r"\b(smel|odou?r|stench|badboo)\b", "foul smell"),
+    (r"\b(ganda|gandi)\b", "dirty"),
+    (r"\b(sanitation|abominable)\b", "hygiene dirty"),
     (r"\bstationary\b", "stationery"),
-    (r"\bair\s+conditioning\b|\bair\s+conditioner\b|\ba/c\b|\bsuffocating\b", "ac air conditioner broken"),
-    (r"\bpayment\s+machine\b|\bcard\s+machine\b|\bcard\s+reader\b|\bdigital\s+wallet\b", "card machine pos payment upi"),
-    (r"\bwaiting\s+too\s+long\b|\blong\s+wait\b|\bcongested\b|\bthroughput\b", "waiting too long queue"),
-    (r"\bstanding\s+in\s+line\b|\bcash\s+desk\b", "queue billing counter"),
-    (r"\barrived\s+.*?\blate\b|\bhours\s+late\b|\bpast\s+the\s+promised\s+window\b", "late delayed delivery"),
-    (r"\bdelivry\b|\bparcel\b", "delivery order"),
+    (r"\b(air\s+conditioning|air\s+conditioner|a/c)\b", "ac"),
+    (r"\bsuffocating\b", "hot"),
+    (r"\bthanda\s+(hi\s+)?nahi(\s+kar\s+raha)?\b", "not cooling"),
+    (r"\b(nahi\s+kar\s+raha|kaam\s+nahi|nhi\s+chal\s+rha)\b", "not working"),
+    (r"\b(baasi|sada)\b", "stale spoiled"),
+    (r"\bwapas\b", "refund"),
+    (r"\bpaise\s+kat\b", "money debited"),
+    (r"\b(payment\s+machine|card\s+machine|card\s+reader|digital\s+wallet)\b", "card machine pos payment upi"),
+    (r"\b(waiting\s+too\s+long|long\s+wait|congested|throughput|bheed|lambi\s+line)\b", "waiting too long queue"),
+    (r"\b(standing\s+in\s+line|cash\s+desk)\b", "queue billing counter"),
+    (r"\b(arrived\s+.*?\blate|hours\s+late|past\s+the\s+promised\s+window)\b", "late delayed delivery"),
+    (r"\b(delivry|parcel)\b", "delivery order"),
     (r"\bwrng\b", "wrong"),
-    (r"\bdiscrepancy\b|\bplacard\b", "mismatch shelf price tag"),
+    (r"\b(discrepancy|placard)\b", "mismatch shelf price tag"),
     (r"\breimbursement\b", "refund"),
-    (r"\bapplication\b|\bauthentication\b", "app login"),
-    (r"\bslippery\b|\bpuddle\b|\bdoorway\b", "wet floor fall hazard"),
+    (r"\b(application|authentication)\b", "app login"),
+    (r"\b(slippery|puddle|doorway|pani\s+gira|slip\s+hone\s+ka\s+khatra)\b", "wet floor fall hazard"),
 )
 
 
@@ -174,6 +197,9 @@ def add_issue_context_features(
     out["can_route"] = (
         (out["is_routable_store"] == 1.0) | (out["pred_is_digital_delivery"] == 1.0)
     ).astype(float)
+    out["has_harm_signal"] = out["clean_text"].map(
+        lambda t: 1.0 if HARM_SIGNAL_RE.search(str(t)) else 0.0
+    )
     return out
 
 

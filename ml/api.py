@@ -99,7 +99,7 @@ app.add_middleware(
 
 
 class PredictRequest(BaseModel):
-    text: str = Field(..., min_length=1, description="Customer or staff feedback text")
+    text: str = Field(..., min_length=1, max_length=10000, description="Customer or staff feedback text")
     channel: str = Field(
         default="online_review",
         description="online_review | in_app | staff_shift_note | call_centre | call_centre_ticket",
@@ -303,10 +303,24 @@ def _write_public_queue(items: List[Dict[str, Any]]) -> None:
 def _enqueue_public_customer_feedback(entry: Dict[str, Any]) -> str:
     import uuid
 
-    qid = f"pub-{uuid.uuid4().hex[:12]}"
-    item = {**entry, "queue_id": qid, "created_at": entry.get("created_at") or datetime.now(timezone.utc).isoformat()}
+    now_dt = datetime.now(timezone.utc)
+    norm_txt = " ".join(str(entry.get("feedback_text") or "").strip().lower().split())
+    norm_sid = str(entry.get("store_id") or "").strip().upper()
     with _PUBLIC_QUEUE_LOCK:
         items = _read_public_queue()
+        # Prevent accidental rapid double-click duplicate submissions within 60 seconds
+        for existing in reversed(items[-20:]):
+            ex_txt = " ".join(str(existing.get("feedback_text") or "").strip().lower().split())
+            ex_sid = str(existing.get("store_id") or "").strip().upper()
+            if ex_txt == norm_txt and ex_sid == norm_sid:
+                try:
+                    ex_dt = datetime.fromisoformat(str(existing.get("created_at") or "").replace("Z", "+00:00"))
+                    if (now_dt - ex_dt).total_seconds() <= 60:
+                        return str(existing.get("queue_id"))
+                except Exception:
+                    pass
+        qid = f"pub-{uuid.uuid4().hex[:12]}"
+        item = {**entry, "queue_id": qid, "created_at": entry.get("created_at") or now_dt.isoformat()}
         items.append(item)
         _write_public_queue(items)
     return qid

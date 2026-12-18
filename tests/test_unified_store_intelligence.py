@@ -536,6 +536,86 @@ class UnifiedStoreIntelligenceTests(unittest.TestCase):
         self.assertEqual(captured.get("feedback_status"), "Needs Review")
         self.assertEqual(captured.get("store_id"), "HYD-024")
 
+    def test_real_world_ml_robustness_and_edge_cases(self) -> None:
+        from fastapi import HTTPException
+        from ml.insights import DEPT_TO_UI
+        from ml.predict import predict_single_with_confidence
+        import pandas as pd
+
+        root = Path(__file__).resolve().parents[1]
+        stores_df = pd.read_csv(root / "data" / "store_master.csv", dtype=str)
+        tax_df = pd.read_csv(root / "data" / "issue_taxonomy.csv", dtype=str)
+        unseen_df = pd.read_csv(root / "data" / "unseen_eval.csv", dtype=str)
+
+        # 1. All 40 cases in data/unseen_eval.csv must pass end-to-end
+        for row in unseen_df.itertuples(index=False):
+            rdf = pd.DataFrame([
+                {
+                    "feedback_id": row.eval_id,
+                    "channel": "online_review",
+                    "created_at": "2026-10-01T10:00:00",
+                    "store_id": "HYD-024",
+                    "rating": 2,
+                    "text": row.text,
+                }
+            ])
+            res = predict_single_with_confidence(rdf, stores_df, tax_df, root / "models")
+            if res["outcome_status"] == "irrelevant":
+                dept = "None (not actionable)"
+            elif res["is_low_confidence"] or res["issue_type_id"] == "UNCERTAIN":
+                dept = "Needs Manual Review"
+            else:
+                owner = tax_df[tax_df["issue_type_id"] == res["issue_type_id"]].iloc[0]["owner_function"]
+                dept = DEPT_TO_UI.get(owner, owner)
+            self.assertEqual(res["outcome_status"], row.expected_outcome, f"Failed {row.eval_id}: {row.text}")
+            self.assertEqual(res["issue_type_id"], row.expected_issue_type_id, f"Failed {row.eval_id}: {row.text}")
+            self.assertEqual(dept, row.expected_department, f"Failed {row.eval_id}: {row.text}")
+
+        # 2. Praise, Hinglish AC vs freezer boundary, and ambiguous complaints
+        praise = api_module.predict_single_feedback(
+            PredictRequest(
+                text="Great store atmosphere and super friendly billing staff!",
+                channel="online_review",
+                store_id="HYD-024",
+                save_to_supabase=False,
+            ),
+            authorization=None,
+        )
+        self.assertEqual(praise["issue_type_id"], "NI01")
+        self.assertEqual(praise["actionable"], 0)
+
+        hinglish_ac = api_module.predict_single_feedback(
+            PredictRequest(
+                text="store me ac bilkul thanda nahi kar raha hai",
+                channel="staff_shift_note",
+                store_id="HYD-024",
+                save_to_supabase=False,
+            ),
+            authorization=None,
+        )
+        self.assertEqual(hinglish_ac["issue_type_id"], "IT11")
+        self.assertEqual(hinglish_ac["department"], "Store Operations")
+
+        # 3. Empty/whitespace input rejection (422) and rapid duplicate dedup in queue
+        with self.assertRaises(HTTPException) as ctx:
+            api_module.predict_single_feedback(
+                PredictRequest(text="   ", channel="in_app", save_to_supabase=False),
+                authorization=None,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
+        with mock.patch.object(api_module, "_read_public_queue", return_value=[]), \
+             mock.patch.object(api_module, "_write_public_queue") as mock_write:
+            q1 = api_module._enqueue_public_customer_feedback({"feedback_text": "Shelf empty", "store_id": "HYD-024"})
+            with mock.patch.object(
+                api_module,
+                "_read_public_queue",
+                return_value=[{"queue_id": q1, "feedback_text": "Shelf empty", "store_id": "HYD-024", "created_at": "2099-01-01T00:00:00+00:00"}],
+            ):
+                q2 = api_module._enqueue_public_customer_feedback({"feedback_text": "  shelf   empty ", "store_id": "hyd-024"})
+            self.assertEqual(q1, q2)
+            self.assertEqual(mock_write.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

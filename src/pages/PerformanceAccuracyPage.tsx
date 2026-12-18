@@ -36,6 +36,14 @@ const DEPARTMENTS: Department[] = [
   'HR',
 ];
 
+function parseTimestampMs(raw: string): number {
+  const s = String(raw || '').trim();
+  if (!s) return Number.NaN;
+  const iso = s.includes(' ') && !s.includes('T') ? s.replace(' ', 'T') : s;
+  const hasTz = /([zZ]|[+-]\d{2}:?\d{2})$/.test(iso);
+  return Date.parse(hasTz ? iso : `${iso}Z`);
+}
+
 export function PerformanceAccuracyPage({
   globalRegion = 'all',
   dateRange = '7d',
@@ -60,13 +68,13 @@ export function PerformanceAccuracyPage({
     const scopedFb = feedbackEntries.filter((f) => {
       if (globalRegion !== 'all' && f.region !== globalRegion) return false;
       if (f.originalText.startsWith('[Manual Task]')) return false;
-      const ts = Date.parse(f.timestamp.replace(' ', 'T') + 'Z');
+      const ts = parseTimestampMs(f.timestamp);
       return Number.isNaN(ts) || ts >= cutoffMs;
     });
 
     const scopedActions = actionItems.filter((a) => {
       if (globalRegion !== 'all' && a.region !== globalRegion) return false;
-      const ts = Date.parse(a.createdAt.replace(' ', 'T') + 'Z');
+      const ts = parseTimestampMs(a.createdAt);
       return Number.isNaN(ts) || ts >= cutoffMs;
     });
 

@@ -1,14 +1,14 @@
 {
-  "nSamples": 3045,
-  "issueMacroF1": 92.87,
-  "issueAccuracy": 93.56,
-  "severityWeightedF1": 92.15,
-  "severityAccuracy": 92.35,
+  "nSamples": 3069,
+  "issueMacroF1": 92.27,
+  "issueAccuracy": 93.06,
+  "severityWeightedF1": 92.31,
+  "severityAccuracy": 92.38,
   "actionableF1": 97.33,
-  "actionableAccuracy": 96.78,
-  "actionablePrecision": 96.38,
-  "actionableRecall": 98.29,
-  "combinedClassificationScore": 0.938,
+  "actionableAccuracy": 96.77,
+  "actionablePrecision": 96.26,
+  "actionableRecall": 98.42,
+  "combinedClassificationScore": 0.9354,
   "confusionMatrixSeverity": {
     "labels": [
       "Critical",
@@ -18,73 +18,73 @@
     ],
     "matrix": [
       [
-        16,
-        23,
+        33,
+        15,
         0,
-        4
+        1
+      ],
+      [
+        0,
+        453,
+        27,
+        55
+      ],
+      [
+        0,
+        3,
+        704,
+        53
       ],
       [
         1,
-        457,
-        24,
-        48
-      ],
-      [
-        0,
-        4,
-        697,
-        56
-      ],
-      [
-        0,
-        23,
-        50,
-        1642
+        25,
+        54,
+        1645
       ]
     ]
   },
   "categoryEvalPerformance": [
     {
       "category": "Store Operations",
-      "precision": 96.9,
-      "recall": 93.8,
-      "f1": 95.4,
-      "support": 777
+      "precision": 95.3,
+      "recall": 94.7,
+      "f1": 95.0,
+      "support": 788
     },
     {
       "category": "Supply Chain",
-      "precision": 94.1,
-      "recall": 97.5,
+      "precision": 95.1,
+      "recall": 96.6,
       "f1": 95.8,
-      "support": 642
+      "support": 644
     },
     {
       "category": "Merchandising",
-      "precision": 95.0,
+      "precision": 95.3,
       "recall": 96.1,
-      "f1": 95.6,
-      "support": 439
+      "f1": 95.7,
+      "support": 441
     },
     {
       "category": "Digital",
       "precision": 96.9,
-      "recall": 98.3,
-      "f1": 97.6,
+      "recall": 98.0,
+      "f1": 97.4,
       "support": 409
     },
     {
       "category": "HR",
-      "precision": 96.0,
-      "recall": 96.4,
+      "precision": 97.1,
+      "recall": 95.3,
       "f1": 96.2,
-      "support": 276
+      "support": 277
     },
     {
       "category": "Non-Issue / Praise",
-      "precision": 98.6,
-      "recall": 96.6,
-      "f1": 97.6,
-      "support": 502
+      "precision": 97.6,
+      "recall": 95.9,
+      "f1": 96.7,
+      "support": 510
     }
   ]
 }

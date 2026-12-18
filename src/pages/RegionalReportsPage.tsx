@@ -5,7 +5,7 @@ import {
   Printer,
   ShieldCheck,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -56,6 +56,14 @@ const SEVERITY_RANK: Record<Severity, number> = {
   Low: 1,
 };
 
+function parseTimestampMs(raw: string): number {
+  const s = String(raw || '').trim();
+  if (!s) return Number.NaN;
+  const iso = s.includes(' ') && !s.includes('T') ? s.replace(' ', 'T') : s;
+  const hasTz = /([zZ]|[+-]\d{2}:?\d{2})$/.test(iso);
+  return Date.parse(hasTz ? iso : `${iso}Z`);
+}
+
 export function RegionalReportsPage({
   globalRegion,
   dateRange: initialDateRange = '7d',
@@ -66,6 +74,14 @@ export function RegionalReportsPage({
   const [selectedStore, setSelectedStore] = useState<string>('ALL');
   const [localRange, setLocalRange] = useState<DateRangeId>(initialDateRange);
   const [showRecords, setShowRecords] = useState(false);
+
+  useEffect(() => {
+    setSelectedRegion(globalRegion);
+  }, [globalRegion]);
+
+  useEffect(() => {
+    setLocalRange(initialDateRange);
+  }, [initialDateRange]);
 
   const days = DATE_RANGE_DAYS[localRange] ?? 7;
   const nowMs = Date.now();
@@ -102,7 +118,7 @@ export function RegionalReportsPage({
       if (selectedRegion !== 'all' && f.region !== selectedRegion) return false;
       if (selectedStore !== 'ALL' && f.storeId !== selectedStore) return false;
       if (f.originalText.startsWith('[Manual Task]')) return false;
-      const ts = Date.parse(f.timestamp.replace(' ', 'T') + 'Z');
+      const ts = parseTimestampMs(f.timestamp);
       return Number.isNaN(ts) || ts >= cutoffMs;
     });
   }, [feedbackEntries, selectedRegion, selectedStore, cutoffMs]);
@@ -111,7 +127,7 @@ export function RegionalReportsPage({
     return actionItems.filter((a) => {
       if (selectedRegion !== 'all' && a.region !== selectedRegion) return false;
       if (selectedStore !== 'ALL' && a.storeId !== selectedStore) return false;
-      const ts = Date.parse(a.createdAt.replace(' ', 'T') + 'Z');
+      const ts = parseTimestampMs(a.createdAt);
       return Number.isNaN(ts) || ts >= cutoffMs;
     });
   }, [actionItems, selectedRegion, selectedStore, cutoffMs]);
@@ -146,7 +162,7 @@ export function RegionalReportsPage({
     return REGION_TABS.filter((r) => r.id !== 'all').map((reg) => {
       const regFb = feedbackEntries.filter((f) => {
         if (f.region !== reg.id || f.originalText.startsWith('[Manual Task]')) return false;
-        const ts = Date.parse(f.timestamp.replace(' ', 'T') + 'Z');
+        const ts = parseTimestampMs(f.timestamp);
         return Number.isNaN(ts) || ts >= cutoffMs;
       });
       const regIssues = regFb.filter((f) => isConfirmedIssue(f.issueCategory, f.originalText));
@@ -167,7 +183,7 @@ export function RegionalReportsPage({
         if (selectedRegion !== 'all' && f.region !== selectedRegion) return false;
         if (selectedStore !== 'ALL' && f.storeId !== selectedStore) return false;
         if (f.originalText.startsWith('[Manual Task]')) return false;
-        const ts = Date.parse(f.timestamp.replace(' ', 'T') + 'Z');
+        const ts = parseTimestampMs(f.timestamp);
         return !Number.isNaN(ts) && ts >= wStart && ts < wEnd;
       });
       const problems = inWeek.filter((f) => isConfirmedIssue(f.issueCategory, f.originalText));
