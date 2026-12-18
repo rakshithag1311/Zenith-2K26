@@ -60,10 +60,10 @@ export function CustomerPublicFeedbackPage({ onBackToPortal }: CustomerPublicFee
         setError(res.outcome_message || 'Please describe a store, product, or service issue.');
         return;
       }
-      if (!res.savedToSupabase) {
+      if (!res.savedToSupabase && !res.queuedForStoreSync) {
         setError(
           res.storageError ||
-            'Your feedback was analyzed, but could not be saved to Supabase. Please check database permissions or sign in.'
+            'Your feedback was analyzed, but could not be saved right now. Please try again.'
         );
         return;
       }

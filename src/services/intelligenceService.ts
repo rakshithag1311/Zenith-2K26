@@ -201,6 +201,7 @@ export interface LivePredictResponse {
   source_group?: 'customer' | 'employee';
   source_label?: 'Customer' | 'Employee';
   savedToSupabase?: boolean;
+  queuedForStoreSync?: boolean;
   storageError?: string | null;
   supabaseIds?: {
     feedback_id: string;
@@ -1760,6 +1761,7 @@ export async function predictFeedbackLive(input: {
   // Supabase JS client (enforced by RLS for both authenticated and public customer submissions).
   if (
     !prediction.savedToSupabase &&
+    !prediction.queuedForStoreSync &&
     !prediction.customer_safe &&
     prediction.outcome_status !== 'irrelevant' &&
     prediction.severity

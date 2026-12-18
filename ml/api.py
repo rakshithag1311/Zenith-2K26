@@ -276,6 +276,166 @@ def _norm_region(raw: Any, store_id: str = "") -> str:
 _EMAIL_NOTIF_LOCK = threading.Lock()
 _IN_MEMORY_EMAIL_NOTIFS: Dict[tuple[str, str], Dict[str, Any]] = {}
 
+# Durable local bridge for unauthenticated public customer submissions when Supabase anon RPC/005 is not yet applied.
+# Ignored by git via *.local.json; automatically synced into Supabase when an internal employee loads the workspace.
+_PUBLIC_QUEUE_LOCK = threading.Lock()
+_PUBLIC_QUEUE_PATH = Path(__file__).resolve().parent / ".public_customer_queue.local.json"
+
+
+def _read_public_queue() -> List[Dict[str, Any]]:
+    if not _PUBLIC_QUEUE_PATH.exists():
+        return []
+    try:
+        data = json.loads(_PUBLIC_QUEUE_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _write_public_queue(items: List[Dict[str, Any]]) -> None:
+    if not items:
+        if _PUBLIC_QUEUE_PATH.exists():
+            _PUBLIC_QUEUE_PATH.unlink(missing_ok=True)
+        return
+    _PUBLIC_QUEUE_PATH.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+def _enqueue_public_customer_feedback(entry: Dict[str, Any]) -> str:
+    import uuid
+
+    qid = f"pub-{uuid.uuid4().hex[:12]}"
+    item = {**entry, "queue_id": qid, "created_at": entry.get("created_at") or datetime.now(timezone.utc).isoformat()}
+    with _PUBLIC_QUEUE_LOCK:
+        items = _read_public_queue()
+        items.append(item)
+        _write_public_queue(items)
+    return qid
+
+
+def _sync_and_merge_public_customer_queue(
+    token: str,
+    user_id: str,
+    auth_role: str,
+    raw_records: Dict[str, List[Dict[str, Any]]],
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Sync any queued public customer submissions to Supabase under employee auth, or merge if offline."""
+    if str(auth_role or "").lower() not in {"employee", "manager", "admin"}:
+        return raw_records
+
+    with _PUBLIC_QUEUE_LOCK:
+        items = _read_public_queue()
+    if not items:
+        return raw_records
+
+    remaining: List[Dict[str, Any]] = []
+    synced_any = False
+    for item in items:
+        try:
+            save_feedback_prediction_and_action(
+                access_token=token,
+                user_id=user_id,
+                feedback_text=item["feedback_text"],
+                source=item.get("source", "in_app"),
+                store_id=item.get("store_id"),
+                region=item.get("region"),
+                issue_type=item.get("issue_type", "UNCERTAIN: Needs Review"),
+                severity=item.get("severity", "Medium"),
+                actionable=int(item.get("actionable", 0)),
+                department=item.get("department", "Store Operations"),
+                confidence=float(item.get("confidence", 0.5)),
+                action_description=item.get("action_description", "Review customer feedback."),
+                submitter_role="customer",
+                source_type=item.get("source_type", "in_app"),
+                rating=item.get("rating"),
+                priority=item.get("priority", "Standard"),
+                model_version=item.get("model_version", "rt05-tfidf-v1"),
+                prediction_status=item.get("prediction_status", "success"),
+                feedback_status=item.get("feedback_status", "Received"),
+                canonical_issue_id=item.get("canonical_issue_id"),
+                store_group_key=item.get("store_group_key"),
+                auth_role=auth_role,
+            )
+            synced_any = True
+        except Exception:
+            remaining.append(item)
+
+    with _PUBLIC_QUEUE_LOCK:
+        current = _read_public_queue()
+        # Keep any newly arrived items plus items that failed to sync
+        synced_ids = {i.get("queue_id") for i in items} - {r.get("queue_id") for r in remaining}
+        updated = [c for c in current if c.get("queue_id") not in synced_ids]
+        _write_public_queue(updated)
+
+    if synced_any:
+        try:
+            raw_records = fetch_user_supabase_records(token, user_id, auth_role=auth_role)
+        except SupabaseRLSBlockedError:
+            pass
+
+    if not remaining:
+        return raw_records
+
+    fb_list = list(raw_records.get("feedback_records", []))
+    pred_list = list(raw_records.get("ml_predictions", []))
+    act_list = list(raw_records.get("action_items", []))
+    for item in remaining:
+        qid = item["queue_id"]
+        pid = f"pred-{qid}"
+        fb_list.insert(
+            0,
+            {
+                "id": qid,
+                "user_id": None,
+                "feedback_text": item["feedback_text"],
+                "source": item.get("source", "in_app"),
+                "source_type": item.get("source_type", "in_app"),
+                "submitter_role": "customer",
+                "store_id": item.get("store_id"),
+                "region": item.get("region"),
+                "rating": item.get("rating"),
+                "status": item.get("feedback_status", "Received"),
+                "canonical_issue_id": item.get("canonical_issue_id"),
+                "store_group_key": item.get("store_group_key"),
+                "created_at": item.get("created_at"),
+            },
+        )
+        pred_list.insert(
+            0,
+            {
+                "id": pid,
+                "feedback_id": qid,
+                "issue_type": item.get("issue_type", "UNCERTAIN: Needs Review"),
+                "severity": item.get("severity", "Medium"),
+                "actionable": int(item.get("actionable", 0)),
+                "department": item.get("department", "Store Operations"),
+                "confidence": float(item.get("confidence", 0.5)),
+                "priority": item.get("priority", "Standard"),
+                "created_at": item.get("created_at"),
+            },
+        )
+        if int(item.get("actionable", 0)) == 1 or str(item.get("severity", "")).lower() in {"high", "critical"}:
+            act_list.insert(
+                0,
+                {
+                    "id": f"act-{qid}",
+                    "prediction_id": pid,
+                    "action_description": item.get("action_description", "Review customer feedback."),
+                    "assigned_department": item.get("department", "Store Operations"),
+                    "status": "Open",
+                    "priority": item.get("severity", "Medium"),
+                    "store_id": item.get("store_id"),
+                    "canonical_issue_id": item.get("canonical_issue_id"),
+                    "store_group_key": item.get("store_group_key"),
+                    "created_at": item.get("created_at"),
+                },
+            )
+    return {
+        **raw_records,
+        "feedback_records": fb_list,
+        "ml_predictions": pred_list,
+        "action_items": act_list,
+    }
+
 
 def _norm_store_id(raw: Any) -> str:
     return normalize_store_id(raw)
@@ -509,6 +669,7 @@ def get_user_overview(
         raw_records = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    raw_records = _sync_and_merge_public_customer_queue(token, user["id"], auth_role, raw_records)
 
     joined_fb, joined_act = _build_user_records_joined(raw_records)
     tax_lookup = _load_taxonomy_lookup()
@@ -669,6 +830,7 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
         raw_records = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    raw_records = _sync_and_merge_public_customer_queue(token, user["id"], auth_role, raw_records)
 
     joined_fb, joined_act = _build_user_records_joined(raw_records)
     tax_lookup = _load_taxonomy_lookup()
@@ -1703,6 +1865,7 @@ def predict_single_feedback(
         "source_label": src_info["sourceBadge"],
         "customer_safe": False,
         "savedToSupabase": False,
+        "queuedForStoreSync": False,
         "storageError": None,
         "supabaseIds": None,
         "emailNotification": None,
@@ -1767,10 +1930,35 @@ def predict_single_feedback(
                 )
         except SupabaseRLSBlockedError as exc:
             if not token and exc.status_code in {401, 403}:
-                response["storageError"] = (
-                    "Public customer submission requires running supabase/migrations/005_shared_store_feedback_rls.sql "
-                    "in Supabase (or signing in)."
+                qid = _enqueue_public_customer_feedback(
+                    {
+                        "feedback_text": req.text,
+                        "source": ml_channel,
+                        "source_type": source_type,
+                        "store_id": resolved_sid,
+                        "region": resolved_region,
+                        "rating": req.rating,
+                        "issue_type": issue_label,
+                        "severity": str(pred["severity"]).capitalize(),
+                        "actionable": int(pred["actionable"]),
+                        "department": ui_dept,
+                        "confidence": float(pred["confidence"]),
+                        "action_description": f"Review {issue_label} for {resolved_sid or 'store/digital'} ({esc_rule}).",
+                        "priority": esc_rule,
+                        "model_version": "rt05-tfidf-v1",
+                        "prediction_status": "failed" if prediction_error else ("low_confidence" if is_low_conf else "success"),
+                        "feedback_status": "Needs Review" if (is_low_conf or prediction_error) else ("Routed" if int(pred["actionable"]) == 1 else "Logged"),
+                        "canonical_issue_id": canon_code,
+                        "store_group_key": store_group_key,
+                    }
                 )
+                response["queuedForStoreSync"] = True
+                response["storageError"] = None
+                response["supabaseIds"] = {
+                    "feedback_id": qid,
+                    "prediction_id": f"pred-{qid}",
+                    "action_id": None,
+                }
             else:
                 response["storageError"] = str(exc)
 
@@ -1985,6 +2173,7 @@ def retry_all_failed_email_notifications(authorization: Optional[str] = Header(d
         raw_records = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    raw_records = _sync_and_merge_public_customer_queue(token, user["id"], auth_role, raw_records)
 
     pred_by_fb = {
         str(p.get("feedback_id")): p for p in raw_records.get("ml_predictions", []) if p.get("feedback_id") is not None
@@ -2091,6 +2280,7 @@ def retry_high_severity_email_notification(
         raw_records = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    raw_records = _sync_and_merge_public_customer_queue(token, user["id"], auth_role, raw_records)
 
     fb_row = next(
         (r for r in raw_records.get("feedback_records", []) if str(r.get("id")) == str(feedback_id)),
