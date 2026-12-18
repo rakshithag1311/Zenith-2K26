@@ -9,6 +9,7 @@ import {
   SEEDED_INCIDENTS_EVAL,
   STORE_MAP_NODES,
 } from '../data/mockIntelligenceData';
+import { API_BASE } from '../lib/apiConfig';
 import { supabase } from '../lib/supabaseClient';
 export { fetchCanonicalStores, type CanonicalStoreOption } from './supabaseDataService';
 import {
@@ -240,7 +241,6 @@ export interface EmailConfigStatusResponse {
   departments: DepartmentEmailConfigItem[];
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
 
 const EMPTY_OVERVIEW: OverviewMetricsResponse = {
   dataSourceMode: 'user_supabase',

@@ -10,6 +10,7 @@ Run (from Zenith-2K26-main/):
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -47,6 +48,7 @@ from ml.insights import (
 from ml.predict import predict_single_with_confidence
 from ml.supabase_store import (
     SupabaseRLSBlockedError,
+    _load_env_file,
     fetch_department_email_settings_from_supabase,
     fetch_email_notification_by_feedback_id,
     fetch_stores_catalog,
@@ -89,9 +91,18 @@ app = FastAPI(
     version="2.0.0",
 )
 
+def _resolve_cors_origins() -> List[str]:
+    """Read comma-separated CORS_ORIGINS from env/.env, defaulting to wildcard for local dev."""
+    raw = os.getenv("CORS_ORIGINS")
+    if raw is None:
+        raw = _load_env_file().get("CORS_ORIGINS", "")
+    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    return origins if origins else ["*"]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_resolve_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )

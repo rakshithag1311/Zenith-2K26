@@ -1,4 +1,5 @@
 import type { Session } from '@supabase/supabase-js';
+import { API_BASE } from '../lib/apiConfig';
 import { supabase } from '../lib/supabaseClient';
 import type { ActionStatus } from '../types/intelligence';
 
@@ -168,7 +169,7 @@ export async function fetchCanonicalStores(): Promise<CanonicalStoreOption[]> {
   }
 
   try {
-    const res = await fetch('/api/v1/stores');
+    const res = await fetch(`${API_BASE}/stores`);
     if (res.ok) {
       const payload = (await res.json()) as { stores?: CanonicalStoreOption[] };
       if (Array.isArray(payload.stores) && payload.stores.length > 0) {
@@ -588,7 +589,7 @@ export async function updateSupabaseActionStatus(
     typeof statusOrPatch === 'string' ? { status: statusOrPatch } : statusOrPatch;
 
   try {
-    const res = await fetch(`/api/v1/supabase/actions/${encodeURIComponent(actionId)}`, {
+    const res = await fetch(`${API_BASE}/supabase/actions/${encodeURIComponent(actionId)}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
