@@ -76,23 +76,6 @@ function getSentimentSummary(res: LivePredictResponse): {
   return { label: 'Concerned', toneClass: 'text-[#B86A1B] bg-[#B86A1B]/12 border-[#B86A1B]/25' };
 }
 
-function getFriendlyCategory(res: LivePredictResponse): string {
-  const id = (res.issue_type_id ?? '').toUpperCase();
-  if (id === 'UNCERTAIN') return 'Needs Manual Review';
-  if (id === 'NI01') return 'Customer Compliment';
-  if (id.startsWith('NI')) return 'General Comment / Non-Issue';
-  const num = Number.parseInt(id.replace('IT', ''), 10);
-  if (Number.isFinite(num)) {
-    if (num >= 1 && num <= 5) return 'Service & Staffing';
-    if (num >= 6 && num <= 13) return 'Store Operations & Equipment';
-    if (num >= 14 && num <= 18) return 'Stock, Freshness & Safety';
-    if (num >= 19 && num <= 22) return 'Pricing & Product Range';
-    if (num >= 23 && num <= 25) return 'Delivery & Orders';
-    if (num >= 26 && num <= 30) return 'Payments, App & Billing';
-  }
-  return res.department ?? res.owner_function ?? 'Store Feedback';
-}
-
 function getRecommendedAction(res: LivePredictResponse): string {
   const dept = res.department ?? res.owner_function ?? 'Store Operations';
   const sev = (res.severity ?? 'low').toLowerCase();

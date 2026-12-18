@@ -3,7 +3,6 @@ import {
   Clock,
   FlaskConical,
   HelpCircle,
-  Info,
   Radio,
   Target,
 } from 'lucide-react';

@@ -13,7 +13,7 @@ import json
 import re
 import threading
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -68,7 +68,6 @@ from ml.unification import (
     classify_feedback_source,
     compute_combined_priority,
     infer_region_from_store_id,
-    is_non_issue_code,
     normalize_region,
     normalize_store_id,
     resolve_store_name,

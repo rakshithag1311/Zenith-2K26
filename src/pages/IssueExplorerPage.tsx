@@ -1,7 +1,4 @@
 import {
-  ArrowDownRight,
-  ArrowUpDown,
-  ArrowUpRight,
   GitPullRequest,
   Search,
   ShieldAlert,
@@ -42,8 +39,6 @@ const SEVERITY_RANK: Record<Severity, number> = {
   Low: 1,
 };
 
-type SortField = 'reports' | 'weeklyTrendPct' | 'affectedStores' | 'actionabilityPct' | 'severity';
-
 function MiniSparkline({ points, positiveBad }: { points: number[]; positiveBad: boolean }) {
   const max = Math.max(...points);
   const min = Math.min(...points);
@@ -82,8 +77,6 @@ export function IssueExplorerPage({
   const [storeFilter, setStoreFilter] = useState<string>('All');
   const [localDateFilter, setLocalDateFilter] = useState<'all' | '7d' | '30d'>('all');
   const [search, setSearch] = useState('');
-  const [sortBy, setSortBy] = useState<SortField>('reports');
-  const [sortAsc, setSortAsc] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<IssueCategory | null>(null);
   const [expandedFeedbackId, setExpandedFeedbackId] = useState<string | null>(null);
   const [showTaxonomy, setShowTaxonomy] = useState(false);
@@ -269,15 +262,6 @@ export function IssueExplorerPage({
     return map;
   }, [issueCategories, actionItems, storeFilter, globalRegion]);
 
-  const toggleSort = (field: SortField) => {
-    if (sortBy === field) {
-      setSortAsc((v) => !v);
-    } else {
-      setSortBy(field);
-      setSortAsc(false);
-    }
-  };
-
   const filteredIssues = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = issueCategories.filter((item) => {
@@ -291,16 +275,8 @@ export function IssueExplorerPage({
       );
     });
 
-    return [...list].sort((a, b) => {
-      let diff = 0;
-      if (sortBy === 'severity') {
-        diff = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
-      } else {
-        diff = a[sortBy] - b[sortBy];
-      }
-      return sortAsc ? diff : -diff;
-    });
-  }, [issueCategories, department, search, sortBy, sortAsc]);
+    return [...list].sort((a, b) => b.reports - a.reports);
+  }, [issueCategories, department, search]);
 
   const deptTotals = useMemo(() => {
     const counts: Record<string, number> = { All: issueCategories.length };

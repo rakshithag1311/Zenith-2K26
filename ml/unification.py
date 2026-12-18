@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import math
 import re
-from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from ml.insights import CHANNEL_TO_UI, DEPT_TO_UI, POLICY_FLAG_MAP
+from ml.insights import CHANNEL_TO_UI, POLICY_FLAG_MAP
 
 VALID_DEPARTMENTS = {"Store Operations", "Supply Chain", "Merchandising", "Digital", "HR"}
 VALID_REGIONS = {"south", "west", "north", "east", "central"}

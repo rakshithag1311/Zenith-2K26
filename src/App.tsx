@@ -572,37 +572,6 @@ export default function App() {
     showToast(`Escalated task to department leadership.`);
   };
 
-  const handleMarkReviewed = (id: string) => {
-    const item = actionItems.find((a) => a.id === id);
-    const targetStatus: ActionStatus = item?.status === 'Pending' || item?.status === 'New' ? 'In Progress' : item?.status ?? 'In Progress';
-
-    setLocalActionOverrides((prev) => ({
-      ...prev,
-      [id]: {
-        ...prev[id],
-        reviewedBy: userName,
-        status: targetStatus,
-        updatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
-      },
-    }));
-
-    if (isSupabaseBacked(id)) {
-      void updateSupabaseActionStatus(id, {
-        status: targetStatus,
-        grouped_action_ids: item?.groupedActionIds,
-      }).then((res) => {
-        if (res.ok) {
-          showToast('Saved review status to Supabase.');
-          window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
-        } else if (res.error) {
-          showToast(res.error);
-        }
-      });
-    } else {
-      showToast(`Marked as reviewed by ${userName}.`);
-    }
-  };
-
   const handleCreateTask = (task: {
     title: string;
     description: string;
