@@ -1,0 +1,296 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-olive-primary: #9CA764;
+  --color-cream-warm: #F1E8C7;
+  --color-olive-deep: #343D25;
+  --color-olive-dark: #20251C;
+  --color-sage-soft: #DCE2C4;
+  --color-card-cream: #FAF7EC;
+  --color-text-main: #303329;
+  --color-alert-terracotta: #B83B33;
+  --color-warn-ochre: #B86A1B;
+  --color-ok-botanical: #2E6F40;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html {
+    background-color: #F1E8C7;
+    color: #303329;
+    font-family: var(--font-sans);
+    letter-spacing: 0.008em;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle warm-cream & olive scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #F1E8C7;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(52, 61, 37, 0.25);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(52, 61, 37, 0.48);
+}
+
+/* Selective frosted cream glass header */
+.glass-header {
+  background: rgba(241, 232, 199, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Cream dashboard minimal cards with soft organic shadows */
+.surface-panel {
+  background: #FAF7EC;
+  border: 1px solid #DCE2C4;
+  box-shadow: 0 8px 24px -14px rgba(32, 37, 28, 0.14), 0 1px 2px rgba(32, 37, 28, 0.04);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.surface-panel-elevated {
+  background: linear-gradient(180deg, #FAF7EC 0%, #F5F0DA 100%);
+  border: 1px solid #C6CE9E;
+  box-shadow: 0 16px 36px -18px rgba(32, 37, 28, 0.20), 0 2px 6px rgba(52, 61, 37, 0.06);
+}
+
+/* Dark-olive panels for Landing & Onboarding */
+.surface-dark-panel {
+  background: linear-gradient(180deg, rgba(52, 61, 37, 0.72) 0%, rgba(32, 37, 28, 0.92) 100%);
+  border: 1px solid rgba(220, 226, 196, 0.16);
+  box-shadow: 0 14px 34px -16px rgba(12, 15, 10, 0.65);
+}
+
+.surface-dark-elevated {
+  background: linear-gradient(165deg, rgba(52, 61, 37, 0.88) 0%, rgba(32, 37, 28, 0.96) 100%);
+  border: 1px solid rgba(156, 167, 100, 0.42);
+  box-shadow: 0 24px 52px -18px rgba(8, 10, 6, 0.78), inset 0 1px 0 rgba(241, 232, 199, 0.12);
+}
+
+/* Subtle radial atmosphere for Emerging Alerts hero */
+.emerging-radar-bg {
+  background-image:
+    radial-gradient(ellipse 68% 55% at 15% 0%, rgba(184, 59, 51, 0.08), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 88% 12%, rgba(156, 167, 100, 0.22), transparent 65%);
+}
+
+/* Premium dark olive SaaS landing atmosphere */
+.hero-saas-bg {
+  background-color: #20251C;
+  background-image:
+    radial-gradient(ellipse 64% 48% at 16% 12%, rgba(156, 167, 100, 0.20), transparent 64%),
+    radial-gradient(ellipse 54% 48% at 84% 18%, rgba(52, 61, 37, 0.65), transparent 66%),
+    radial-gradient(ellipse 46% 38% at 50% 92%, rgba(241, 232, 199, 0.08), transparent 65%);
+}
+
+.hero-grid-pattern {
+  background-image:
+    linear-gradient(to right, rgba(220, 226, 196, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(156, 167, 100, 0.055) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+/* Subtle 3D perspective stage for landing cards & dioramas */
+.scene-3d-stage {
+  perspective: 1100px;
+}
+
+.card-3d-tilt {
+  transform-style: preserve-3d;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 320ms ease;
+}
+
+.card-3d-tilt:hover {
+  transform: translateY(-3px) rotateX(2deg) rotateY(-2deg);
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes floatMedium {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(1.1deg);
+  }
+  75% {
+    transform: translateY(-3px) rotate(-0.7deg);
+  }
+}
+
+@keyframes tilt3DOscillate {
+  0%, 100% {
+    transform: rotateX(6deg) rotateY(-8deg) translateY(0px);
+  }
+  50% {
+    transform: rotateX(2deg) rotateY(-3deg) translateY(-6px);
+  }
+}
+
+@keyframes orbitSlow {
+  from {
+    transform: rotateZ(0deg);
+  }
+  to {
+    transform: rotateZ(360deg);
+  }
+}
+
+@keyframes floatGentle {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes glowPulse {
+  0%, 100% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.05);
+  }
+}
+
+@keyframes beamFlow {
+  0% {
+    stroke-dashoffset: 36;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes barDance {
+  0%, 100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.76);
+  }
+}
+
+@keyframes slideAppear {
+  0%, 100% {
+    transform: translateX(0px) translateY(0px);
+  }
+  50% {
+    transform: translateX(4px) translateY(-4px);
+  }
+}
+
+@keyframes eyeBlink {
+  0%, 44%, 48%, 92%, 96%, 100% {
+    transform: scaleY(1);
+  }
+  46%, 94% {
+    transform: scaleY(0.15);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 5.2s ease-in-out infinite;
+}
+
+.animate-float-medium {
+  animation: floatMedium 4.3s ease-in-out infinite;
+}
+
+.animate-float-delayed {
+  animation: floatSlow 5.6s ease-in-out 1.4s infinite;
+}
+
+.animate-tilt-3d {
+  animation: tilt3DOscillate 7.2s ease-in-out infinite;
+}
+
+.animate-orbit-slow {
+  animation: orbitSlow 24s linear infinite;
+}
+
+.animate-glow-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: glowPulse 3.4s ease-in-out infinite;
+}
+
+.animate-beam-flow {
+  stroke-dasharray: 6 6;
+  animation: beamFlow 1.8s linear infinite;
+}
+
+.animate-bar-dance {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: barDance 2.6s ease-in-out infinite;
+}
+
+.animate-slide-card {
+  animation: slideAppear 4.8s ease-in-out infinite;
+}
+
+.animate-robot-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: eyeBlink 5.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Print optimization for Regional Intelligence Report PDF Export */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #303329 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-report {
+    background: #ffffff !important;
+    color: #303329 !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+}

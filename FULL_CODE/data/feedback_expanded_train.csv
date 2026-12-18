@@ -1,0 +1,70 @@
+feedback_id,channel,store_id,rating,text,issue_type_id,severity,actionable
+SUP001,in_app,ST-BLR-01,2,"No milk left on shelf",IT14,low,1
+SUP002,online_review,ST-BLR-01,2,"Racks are completely empty for dairy and eggs",IT14,low,1
+SUP003,staff_shift_note,ST-HYD-01,,"Essential groceries depleted before evening",IT14,low,1
+SUP004,in_app,ST-MUM-02,2,"Shelf stock finished early",IT14,low,1
+SUP005,call_centre_ticket,ST-DEL-01,2,"Checkout line is moving at a snail pace",IT01,medium,1
+SUP006,in_app,ST-BLR-01,2,"Too many shoppers waiting at billing",IT01,medium,1
+SUP007,staff_shift_note,ST-HYD-01,,"Only one counter open and huge rush",IT02,medium,1
+SUP008,in_app,ST-PUN-03,2,"No staff available in aisle to help",IT02,medium,1
+SUP009,online_review,ST-CHN-01,1,"Employee spoke disrespectfully and insulted customer",IT04,high,1
+SUP010,in_app,ST-DEL-01,1,"Rude cashier shouted at billing",IT04,high,1
+SUP011,online_review,ST-MUM-02,2,"Staff had no idea where items were kept",IT03,low,1
+SUP012,staff_shift_note,ST-BLR-01,,"Break room water dispenser broken for employees",IT05,medium,1
+SUP013,online_review,ST-HYD-01,1,"Horrible smell near meat counter and flies",IT06,high,1
+SUP014,in_app,ST-DEL-01,1,"Restroom is filthy and unhygienic",IT06,high,1
+SUP015,online_review,ST-BLR-01,2,"Aisles are cluttered with unpacked cartons",IT07,low,1
+SUP016,staff_shift_note,ST-PUN-03,,"Oil spill on floor creates slipping danger",IT08,high,1
+SUP017,online_review,ST-MUM-02,1,"Loose electrical wire hanging near display",IT08,high,1
+SUP018,staff_shift_note,ST-CHN-01,,"Water dripping from ceiling tiles in store",IT09,high,1
+SUP019,staff_shift_note,ST-HYD-01,,"Chiller compressor failed and frozen food spoiling",IT10,high,1
+SUP020,in_app,ST-BLR-01,1,"Ice cream freezer is warm and not cooling",IT10,high,1
+SUP021,in_app,ST-DEL-01,2,"Store feels hot because AC is off",IT11,medium,1
+SUP022,staff_shift_note,ST-MUM-02,,"Receipt printer jammed and barcode scanner dead",IT11,medium,1
+SUP023,online_review,ST-BLR-01,3,"Charged extra for paper carry bag at billing",IT12,low,1
+SUP024,online_review,ST-HYD-01,2,"Basement parking closed and gate locked early",IT13,low,1
+SUP025,in_app,ST-PUN-03,2,"Vegetables are wilted and tomatoes look spoiled",IT15,medium,1
+SUP026,online_review,ST-DEL-01,1,"Sold expired yogurt packet from fridge",IT16,high,1
+SUP027,in_app,ST-MUM-02,1,"Found insect inside sealed rice packet",IT17,critical,1
+SUP028,online_review,ST-BLR-01,1,"Peanut allergen warning missing on cookie label",IT18,critical,1
+SUP029,in_app,ST-CHN-01,2,"Tag says 99 rupees but billed 140 at register",IT19,low,1
+SUP030,online_review,ST-HYD-01,2,"Buy one get one discount did not apply on bill",IT20,low,1
+SUP031,in_app,ST-BLR-01,2,"Store brand biscuits taste stale and crumbly",IT21,low,1
+SUP032,online_review,ST-DEL-01,3,"Wish you stocked gluten free pasta and oat milk",IT22,low,1
+SUP033,call_centre_ticket,ST-MUM-02,2,"Courier arrived hours after promised delivery time",IT23,low,1
+SUP034,in_app,ST-BLR-01,2,"Received wrong brand and two items missing from box",IT24,medium,1
+SUP035,online_review,ST-HYD-01,2,"Milk tetra pack arrived crushed and leaking",IT25,medium,1
+SUP036,in_app,ST-DEL-01,1,"Mobile app freezes on login screen every time",IT26,medium,1
+SUP037,call_centre_ticket,ST-BLR-01,1,"UPI transaction failed but bank account debited",IT27,medium,1
+SUP038,call_centre_ticket,ST-CHN-01,2,"Returned item ten days ago still waiting for refund",IT28,medium,1
+SUP039,in_app,ST-MUM-02,3,"Promo coupon code rejected and loyalty points missing",IT29,low,1
+SUP040,in_app,ST-HYD-01,2,"Cashier scanned the same item twice on my receipt",IT30,medium,1
+SUP041,online_review,ST-BLR-01,5,"Everything was great, very clean and helpful",NI01,low,0
+SUP042,in_app,ST-MUM-02,4,"Good store overall, could add more seating",NI02,low,0
+SUP043,online_review,,1,"Click this link to win free crypto gift card",NI03,low,0
+SUP044,online_review,,1,"Programming tutorials and football scores unrelated to shopping",NI03,low,0
+SUP045,in_app,,1,"Car breakdown on national highway unrelated to retail store",NI03,low,0
+SUP046,staff_shift_note,ST-HYD-01,,"Water leaking from ceiling roof into grain aisle during rain",IT09,high,1
+SUP047,online_review,ST-BLR-01,2,"Damp walls and ceiling seepage dripping near biscuit shelf",IT09,medium,1
+SUP048,staff_shift_note,ST-CHN-01,,"Roof leakage above billing desk soaking floor",IT09,high,1
+SUP049,online_review,ST-MUM-02,1,"Dairy refrigerator unit is warm and milk packets are spoiling",IT10,high,1
+SUP050,staff_shift_note,ST-PUN-03,,"Deep freezer compressor tripping since shift start",IT10,high,1
+SUP051,online_review,ST-DEL-01,1,"Ate warm ice cream from malfunctioning freezer and got stomach infection",IT10,critical,1
+SUP052,online_review,ST-HYD-01,1,"Broken sharp metal edge on display rack injured my hand and needed hospital stitches",IT08,critical,1
+SUP053,staff_shift_note,ST-BLR-01,,"Spilled detergent creating slip hazard near aisle entrance",IT08,high,1
+SUP054,online_review,ST-CHN-01,2,"Shelves for butter and bread are completely empty",IT14,low,1
+SUP055,staff_shift_note,ST-MUM-02,,"Out of stock on fresh milk packets and yogurt",IT14,low,1
+SUP056,online_review,ST-DEL-01,2,"Store feels very hot because ceiling ac is not working",IT11,medium,1
+SUP057,staff_shift_note,ST-PUN-03,,"Aisle lights flickering and card machine offline",IT11,medium,1
+SUP058,online_review,ST-HYD-01,1,"Missing nut allergen warning on bakery box caused allergic rash",IT18,critical,1
+SUP059,online_review,ST-BLR-01,1,"Consumed expired paneer and ended up with severe food poisoning",IT16,critical,1
+SUP060,online_review,ST-MUM-02,1,"Found glass piece inside flour packet causing mouth injury",IT17,critical,1
+SUP061,online_review,ST-CHN-01,5,"Super friendly billing staff and great shopping atmosphere",NI01,low,0
+SUP062,in_app,ST-HYD-01,5,"Helpful staff at counters made my checkout fast and pleasant",NI01,low,0
+SUP063,online_review,ST-DEL-01,5,"Store looks super clean and employees are always courteous",NI01,low,0
+SUP064,online_review,,1,"Tournament match highlights and stadium scoreboard updates",NI03,low,0
+SUP065,online_review,,1,"Software syntax error in Python function and database SQL query",NI03,low,0
+SUP066,online_review,,1,"Poem about ocean waves mountains and sunset sky",NI03,low,0
+SUP067,in_app,,1,"City weather forecast predicting heavy thunderstorm tomorrow",NI03,low,0
+SUP068,in_app,,1,"Flat tyre repair on expressway toll plaza yesterday",NI03,low,0
+SUP069,online_review,ST-BLR-01,1,"Counter 2 employee shoved customer during bill argument",IT04,critical,1

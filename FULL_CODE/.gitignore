@@ -1,0 +1,19 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+
+# Environment and secret files (keep .env.example template tracked)
+.env
+.env.*
+!.env.example
+src.env
+*.local.json
+*.pem
+*.key
+
+.venv/
+__pycache__/
+*.pyc
