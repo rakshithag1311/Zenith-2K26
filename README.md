@@ -1,180 +1,414 @@
-# PULSEIQ — Voice-of-Store Retail Intelligence Platform (Zenith 2K26 / RT-05)
+# PulseIQ — Turning Store Chatter Into Action: The Voice-of-Store Engine
 
-PULSEIQ is a unified store-level retail intelligence system built for the **Zenith 2K26 Hackathon (RT-05: Turning Store Chatter Into Action)**. It ingests unstructured customer reviews, in-app feedback, call-centre transcripts, and employee store shift notes, analyses both sources through a shared 5-model Scikit-learn NLP pipeline, groups related customer and employee reports by **Canonical Store ID + Canonical Issue Category**, computes combined store-level priorities, persists records to **Supabase** with Role-Based / Row-Level Security, and dispatches verified High/Critical department email alerts through **Resend**.
+**Hackathon:** Zenith 2K26 · **Problem Statement:** RT-05 Retail (R5) · **Client Context:** Saffron Retail Group
 
----
-
-## 1. Problem & Solution Overview
-
-Retail operations teams receive thousands of disconnected signals across online reviews, mobile app comments, support logs, and internal staff notes. High-risk store failures (such as freezer breakdowns, allergen mislabelling, wet-floor slip hazards, or billing failures) are often buried across separate tools, reported with typos, synonyms, or Hinglish/Indian transliterated phrasing, and routed days or weeks too late.
-
-**PULSEIQ solves this by:**
-- Unifying **Customer Feedback** and **Employee Feedback** into a single store-level intelligence pipeline using exact canonical Store IDs (without guessing missing stores or merging different stores).
-- Running both sources through the same 5 trained Scikit-learn models for issue classification, confidence calibration, semantic OOV matching, severity scoring, and actionability prediction—with manual-review fallback for ambiguous retail inputs and filtering for non-retail noise.
-- Grouping related customer + employee reports under one store-level issue (`<STORE_ID>::<CANONICAL_ISSUE_ID>`) so repeated reports amplify combined priority without creating duplicate action tasks.
-- Routing actionable escalations automatically to the responsible department (`Store Operations`, `Supply Chain`, `Merchandising`, `Digital`, `HR`) with Resend email tracking and retry support.
+PulseIQ is an AI/ML-powered store-level retail intelligence platform that converts scattered customer feedback and internal employee shift notes into grouped operational problems, combined priorities, and department-routed action items. Built with React, TypeScript, FastAPI, Scikit-learn, Supabase, and Resend, PulseIQ connects what shoppers experience on the sales floor with what store staff see behind the scenes.
 
 ---
 
-## 2. Core Features
+## Table of Contents
 
-- **Public Customer Submission Portal (`/customer-feedback`) & Customer Login Mode**: Customers select from the authoritative shared store catalogue (`HYD-024`, `ST-*`, or custom Store ID) with optional star ratings. Submissions are analysed by the ML pipeline and persisted cleanly without requiring login once Supabase migration `005` is active (and safely queued via a backend store-sync bridge if anonymous RPC is not yet configured in the connected Supabase project).
-- **Unified Employee Feedback Workspace**: Single internal workspace showing both **Customer** and **Employee** submissions with clear `Customer` / `Employee` source badges, store filters, region/category/severity/priority/date filters, original message retention, and a store-grouped view.
-- **Shared 5-Model Scikit-learn NLP Pipeline**: Supports English, typos/SMS shorthand, synonyms, and Hinglish/transliterated expressions, with `UNCERTAIN: Needs Manual Review` fallback for ambiguous retail complaints and `NI03` non-retail filtering.
-- **Combined Priority & Take Action Integration**: Calculates priority (`Low`, `Medium`, `High`, `Critical` with safety/policy floors so low-severity volume cannot outrank safety hazards) using severity, customer report counts, employee report counts, repetition, and recency. Take Action consolidates store-level issues and displays linked customer & employee supporting quotes.
-- **Live Analytics & Regional Reporting**: Real-data views for **Overview**, **Problem Categories**, **Rising Problems**, **Store Reports** (weekly top-5 issues, affected stores, trends, downloadable markdown/text briefs), and **AI Performance**.
-- **Department Email Alerts (Resend)**: Server-side delivery to configured `DEPT_EMAIL_*` recipients for High/Critical issues, persisted status tracking in `email_notifications`, duplicate-send prevention, missing-config diagnostics, and manual retry controls.
+1. [Project Title and Introduction](#1-project-title-and-introduction)
+2. [Problem Statement](#2-problem-statement)
+3. [Our Approach](#3-our-approach)
+4. [How PulseIQ Works](#4-how-pulseiq-works)
+5. [Key Features](#5-key-features)
+6. [AI/ML Intelligence](#6-aiml-intelligence)
+7. [System Architecture](#7-system-architecture)
+8. [Architecture Diagram](#8-architecture-diagram)
+9. [End-to-End Workflow Diagram](#9-end-to-end-workflow-diagram)
+10. [Technology Stack](#10-technology-stack)
+11. [Database Design](#11-database-design)
+12. [Project Folder Structure](#12-project-folder-structure)
+13. [Installation and Setup](#13-installation-and-setup)
+14. [Example Feedback Processing](#14-example-feedback-processing)
+15. [Handling Unknown Feedback](#15-handling-unknown-feedback)
+16. [Business Impact](#16-business-impact)
+17. [Current Implementation Status](#17-current-implementation-status)
+18. [Future Enhancements](#18-future-enhancements)
+19. [Conclusion](#19-conclusion)
 
 ---
 
-## 3. Project Architecture
+## 1. Project Title and Introduction
+
+**PulseIQ (Voice-of-Store Engine)** is a unified store operations and feedback intelligence application designed for multi-store retail chains such as **Saffron Retail Group** (60 stores across South, West, North, East, and Central regions, plus web and mobile commerce).
+
+Instead of keeping customer complaints in one inbox and staff shift notes in another, PulseIQ brings both streams into **one shared store-level workspace**. Every valid feedback record is analysed by five Scikit-learn machine learning models, matched strictly by canonical Store ID, grouped with related reports of the same store problem, scored for combined priority, and routed to the accountable department.
+
+---
+
+## 2. Problem Statement
+
+Retail chains generate huge volumes of daily feedback across online reviews, in-app ratings, call-centre transcripts, and employee floor notes. Important store failures are frequently missed or delayed because of four core challenges:
+
+- **Disconnected Feedback Channels:** Customer complaints and employee shift notes live in separate tools, preventing store and regional teams from seeing that both groups are reporting the same breakdown.
+- **Noisy, Multilingual & Unstructured Text:** Feedback arrives with spelling mistakes, short SMS phrasing, synonyms, and code-mixed Hinglish or Indian transliterated expressions (for example, `"frezer not wrking"` or `"doodh out of stock"`).
+- **Duplicate Noise vs. Quiet Escalations:** Repeated complaints for the same issue inflate task queues if treated separately, while early spikes at a single store stay hidden inside chain-wide averages until they become national issues.
+- **Unclear Routing & Manual Triage:** Misrouted alerts or missing safety escalation rules slow down response on critical hazards such as freezer breakdowns, allergen mislabelling, hygiene lapses, and wet-floor slip risks.
+
+---
+
+## 3. Our Approach
+
+PulseIQ solves this with four practical design principles:
+
+1. **One Shared Store-Level Workspace:** Customer feedback (from public/in-app forms and imported channels) and employee operational notes are stored in the same relational schema and connected by a canonical `store_id` (such as `HYD-024` or `ST-BLR-01`) without ever guessing missing stores.
+2. **Traditional ML + Domain Guardrails (Not Heavy Black-Box Guessing):** Five lightweight, fast Scikit-learn models (`LinearSVC`, `CalibratedClassifierCV`, and `TruncatedSVD` LSA) classify 33 retail categories (`IT01`–`IT30` and `NI01`–`NI03`), calibrate probabilities, enforce taxonomy safety floors, and safely flag unfamiliar retail complaints for human review.
+3. **Store + Issue Grouping (`Store ID + Canonical Issue ID`):** Related customer and employee messages at the same store are grouped together without deleting the original messages. Combined priority weighs severity, customer count, employee count, repetition, recency, and safety bounds so low-severity volume cannot outrank a critical safety hazard.
+4. **Honest Persistence, Fallbacks & Auditability:** Database writes, ML review flags, and Resend email alerts never show fake success states when a backend service or configuration is unavailable.
+
+---
+
+## 4. How PulseIQ Works
+
+1. **Submission:**
+   - **Customers** submit reviews/ratings via the public Customer Feedback page (`/customer-feedback`) or customer sign-in mode using the shared store catalogue.
+   - **Employees** submit shift notes, stock alerts, equipment breakdowns, or imported external feedback directly from the **Employee Feedback** workspace.
+2. **Text Cleaning & Feature Extraction (`ml/features.py`):**
+   - Retail typos, synonyms, Hinglish phrases, locality mentions, store IDs, and medical/harm keywords are extracted and converted into word/character TF-IDF and structured numeric features.
+3. **Shared 5-Model Inference (`ml/predict.py`):**
+   - All five `.joblib` models score the feedback for retail relevance, issue category (`IT01`–`IT30` / `NI01`–`NI03` / `UNCERTAIN`), calibrated confidence, severity (`Low`, `Medium`, `High`, `Critical`), and actionability (`0` or `1`).
+4. **Store Matching, Grouping & Priority (`ml/unification.py`):**
+   - Explicit store codes are normalized (for example `hyd 024` → `HYD-024`). Cold-chain equipment boundaries (`IT10` vs. `IT11`) are enforced, and records sharing the same `store_id` and `canonical_issue_id` receive a `store_group_key` (for example `HYD-024::IT10`).
+5. **Database Storage, Routing & Alerts (`ml/supabase_store.py`, `ml/api.py`, `ml/email_service.py`):**
+   - Records persist in `feedback_records`, `ml_predictions`, and consolidated `action_items` linked via `action_item_feedback_links`.
+   - Actionable High/Critical issues route to `Store Operations`, `Supply Chain`, `Merchandising`, `Digital`, or `HR` and trigger Resend email alerts with status tracking and retry controls.
+6. **Live Workspace Analytics:**
+   - **Overview**, **Employee Feedback**, **Problem Categories**, **Rising Problems**, **Store Reports**, **Take Action**, and **AI Performance** update directly from stored database records.
+
+---
+
+## 5. Key Features
+
+- **Unified Customer + Employee Workspace ([EmployeeFeedbackPage.tsx](src/pages/EmployeeFeedbackPage.tsx)):** Displays all customer and employee reports side by side with clear `Customer` / `Employee` labels, filters (Source, Store, Region, Issue Category, Severity, Combined Priority, Date, Search), summary KPI cards, an **All Messages** stream, and a **Grouped By Store** view.
+- **Public Customer Submission Flow ([CustomerPublicFeedbackPage.tsx](src/components/auth/CustomerPublicFeedbackPage.tsx)):** Dedicated customer entry point sharing the exact same canonical store list (`GET /api/v1/stores`) and star ratings without exposing internal employee workspaces.
+- **Combined Priority & Consolidated Take Action ([ActionCenterPage.tsx](src/pages/ActionCenterPage.tsx)):** Prevents duplicate action tasks for the same store problem while showing customer count, employee count, combined priority score, supporting evidence quotes, status workflow (`Open`, `In Progress`, `Resolved`, `Rejected`), and failed-alert retry buttons.
+- **Rising Problems Detector ([detector.py](ml/detector.py), [EmergingAlertsPage.tsx](src/pages/EmergingAlertsPage.tsx)):** Detects emerging week-over-week store/issue surges using historical records without leaking future data.
+- **Regional & Store Reports ([RegionalReportsPage.tsx](src/pages/RegionalReportsPage.tsx)):** Summarizes top 5 issues, severity mix, affected stores, weekly trends, supporting evidence quotes, and downloadable brief exports per region and store.
+- **Problem Categories Explorer ([IssueExplorerPage.tsx](src/pages/IssueExplorerPage.tsx)):** Tracks volume, weekly trends, affected store counts, actionability, and category-level customer vs. employee evidence across the 30-category retail taxonomy.
+- **AI Performance Benchmark View ([PerformanceAccuracyPage.tsx](src/pages/PerformanceAccuracyPage.tsx)):** Displays live user submission counts alongside 5-fold cross-validation metrics, per-department precision/recall/F1, and the severity confusion matrix.
+- **Resend Email Alert Routing & Settings ([email_service.py](ml/email_service.py), [SettingsPage.tsx](src/pages/SettingsPage.tsx)):** Configures per-department recipients (`DEPT_EMAIL_*`), tracks delivery status in `email_notifications`, prevents duplicate sends, reports missing configuration accurately, and supports manual retries.
+
+---
+
+## 6. AI/ML Intelligence
+
+PulseIQ uses **traditional supervised machine learning and semantic matrix decomposition in Scikit-learn** (not an LLM) trained on `data/feedback_labels_train.csv` (`3,000` labelled records) and `data/feedback_expanded_train.csv` (`69` curated domain examples), validated strictly without data leakage.
+
+### Text Preprocessing & Feature Engineering (`ml/features.py`)
+- Normalizes spelling errors, SMS shorthand, retail synonyms, and common Hinglish phrases (`"milkk"` / `"doodh"` → `"milk"`, `"frezr"` → `"freezer"`, `"bheed"` → `"long queue"`, `"baasi"` → `"stale spoiled"`, `"badboo"` → `"foul smell"`, `"thanda nahi"` → `"not cooling"`).
+- Extracts combined **Word n-grams `(1, 2)`** and **Character n-grams `char_wb (3, 5)`** via `TfidfVectorizer`.
+- Attaches secondary context features for severity/actionability: `pred_issue_type`, `pred_policy_floor`, `pred_is_actionable_cat`, `pred_is_digital_delivery`, `is_routable_store`, `rating_num`, and multilingual `has_harm_signal` (detecting allergic reactions, stomach infection, food poisoning, hospital visits, stitches, or physical assault).
+
+### Five Saved Scikit-learn Models (`models/`)
+| # | Model Artifact | Algorithm | Role in Pipeline |
+|---|---|---|---|
+| 1 | `issue_type_model.joblib` | `LinearSVC` (`C=0.5`, `class_weight="balanced"`) | Classifies feedback into 33 classes (`IT01`–`IT30` issues + `NI01`–`NI03` non-issues). |
+| 2 | `issue_calibrator.joblib` | 5-fold Sigmoid `CalibratedClassifierCV` | Converts SVM decision margins into calibrated confidence probabilities (`0.01`–`0.99`). |
+| 3 | `semantic_model.joblib` | `TfidfVectorizer` + `TruncatedSVD` (128 dims) + `Normalizer` | LSA semantic embeddings measuring domain relevance (`retail_centroid`) and synonym fallback. |
+| 4 | `severity_model.joblib` | `LinearSVC` (`C=0.5`, `class_weight="balanced"`) | Predicts `low`, `medium`, `high`, or `critical`, combined with taxonomy severity floor rules. |
+| 5 | `actionable_model.joblib` | `LinearSVC` (`C=0.5`, `class_weight="balanced"`) | Predicts whether operational follow-up is required (`1` vs. `0`), with non-issue guardrails. |
+
+### Actual Verified Evaluation Results
+On a **strict leak-free 80/20 stratified holdout split** (`2,400` train / `600` unseen holdout samples from `feedback_labels_train.csv`):
+
+| Task / Model | Accuracy | Precision | Recall | F1-Score | Additional Detail |
+|---|---:|---:|---:|---:|---|
+| **Issue Type (33 classes)** | 92.17% | 0.9277 (Macro) | 0.9079 (Macro) | **0.9129 (Macro)** | Weighted-F1: `0.9212` |
+| **Calibrator Confidence** | — | — | — | — | Mean prob `0.7593` (correct) vs. `0.3371` (wrong) |
+| **Semantic LSA (standalone)** | 47.00% | — | — | 0.4650 (Macro) | Used alongside LinearSVC for domain gating |
+| **Severity (4 classes + floor)** | 91.17% | 0.927 (Macro) | 0.834 (Macro) | **0.9107 (Weighted)** | Class F1: `critical=0.800`, `high=0.861`, `medium=0.882`, `low=0.943` |
+| **Actionable (`0` / `1`)** | 97.17% | 0.9615 | 0.9915 | **0.9763 (Binary)** | Non-issues (`NI01`–`NI03`) locked to `0` |
+| **Department Routing (5 depts)** | 94.50% | — | — | 0.9466 (Macro) | Mapped deterministically from `issue_type_id` |
+
+- **5-Fold Cross-Validation (`python -m ml.train`, 3,069 rows):** Combined score `0.9354` (Issue Macro-F1 `0.9227`, Severity Weighted-F1 `0.9231`, Actionable F1 `0.9733`).
+- **Unseen Real-World Eval (`data/unseen_eval.csv`):** **40/40 cases passed** across paraphrasing, typos, short messages, Hinglish, non-retail noise, and ambiguous inputs.
+
+---
+
+## 7. System Architecture
+
+PulseIQ maintains clean separation across four layers:
+
+- **Interface Layer (`src/`, `ml/api.py`):** React 19 TypeScript SPA served by Vite (port `3000`, proxying `/api` to `127.0.0.1:8000`) and FastAPI REST endpoints for predictions, store catalog, dashboard aggregation, action status updates, and email retries.
+- **Core Business Logic (`ml/unification.py`, `ml/features.py`, `ml/detector.py`):** Store ID normalization, taxonomy boundary checks (`IT10` cold-chain vs. `IT11` general store equipment), combined priority scoring, PII metadata stripping, and weekly emerging surge detection.
+- **Data & AI Integration Layer (`ml/predict.py`, `ml/supabase_store.py`, `ml/email_service.py`, `src/services/`):** Loads the 5 `.joblib` models once in memory, persists data to Supabase over REST/RPC under Row Level Security (`supabaseDataService.ts` provides browser-client fallback when needed), queues offline public submissions safely (`ml/.public_customer_queue.local.json`), and sends Resend alerts strictly from backend environment configuration.
+- **Automated Verification (`tests/`):** Python `unittest` suites testing ML classification, store isolation, priority bounds, manual-review fallbacks, role isolation, and Resend email routing/retries.
+
+---
+
+## 8. Architecture Diagram
+
+```mermaid
+flowchart TB
+    subgraph Client["Frontend Layer (React 19 + TypeScript + Vite :3000)"]
+        PubForm["Public Customer Form (/customer-feedback)"]
+        EmpUI["Employee Workspace, Take Action, Analytics & Settings"]
+        DirectSB["supabaseDataService.ts (Direct Supabase Fallback)"]
+    end
+
+    subgraph Backend["FastAPI Backend (:8000)"]
+        API["ml/api.py (/api/v1/predict, /overview, /dashboard, /stores)"]
+        Queue["Public Customer Sync Bridge (.public_customer_queue.local.json)"]
+    end
+
+    subgraph CoreML["Core Logic & 5-Model ML Pipeline"]
+        Prep["ml/features.py & ml/predict.py (5 .joblib Scikit-learn Models)"]
+        Unify["ml/unification.py (Store Match, Grouping & Combined Priority)"]
+        Detect["ml/detector.py & ml/insights.py (Rising Surges & Briefs)"]
+    end
+
+    subgraph External["Database & Email Services"]
+        Supa[("Supabase PostgreSQL + Auth + RLS")]
+        Resend["Resend Email API (DEPT_EMAIL_* Alerts)"]
+    end
+
+    PubForm --> API
+    EmpUI --> API
+    EmpUI -.-> DirectSB
+    DirectSB --> Supa
+    API --> Prep
+    Prep --> Unify
+    Unify --> Detect
+    API --> Supa
+    API --> Queue
+    Queue -->|"Synced on employee login"| Supa
+    API -->|"High / Critical escalation"| Resend
+```
+
+---
+
+## 9. End-to-End Workflow Diagram
+
+```mermaid
+flowchart LR
+    A["Customer or Employee Submits Feedback + Store ID"] --> B["Text Normalization (Typos, Synonyms, Hinglish)"]
+    B --> C["5-Model Scikit-learn Pipeline"]
+    C --> D{"Valid Retail Signal?"}
+    D -->|"Non-Retail / Gibberish"| E["NI03: Spam / Irrelevant (No Action Item)"]
+    D -->|"Uncertain / Unmatched Retail"| F["UNCERTAIN: Needs Manual Review (Saved Safely)"]
+    D -->|"Recognised Issue (IT01-IT30 / NI01-NI02)"| G["Store Match + Canonical Group Key (Store::Issue)"]
+    G --> H["Combined Priority (Severity + Cust/Emp Counts + Recency + Safety)"]
+    H --> I["Save feedback_records -> ml_predictions -> action_items (Supabase)"]
+    I --> J{"High or Critical Actionable?"}
+    J -->|"Yes"| K["Route to Responsible Department & Send Resend Alert"]
+    J -->|"No"| L["Logged in Unified Employee Workspace & Store Reports"]
+    K --> L
+```
+
+---
+
+## 10. Technology Stack
+
+| Layer | Technologies Used | Purpose in PulseIQ |
+|---|---|---|
+| **Frontend UI** | React 19, TypeScript, Vite 8, Tailwind CSS v4 | Responsive dashboards, unified store workspace, and routing |
+| **Visualizations** | Recharts, Lucide React, Three.js (`three`), Motion | Trend charts, severity confusion matrix, store heatmap globe, icons |
+| **Backend API** | Python, FastAPI, Uvicorn, Pydantic | REST API endpoints, request validation, JWT verification, CORS |
+| **Machine Learning** | Scikit-learn (`LinearSVC`, `CalibratedClassifierCV`, `TruncatedSVD`, `TfidfVectorizer`), pandas, NumPy, joblib | 5-model NLP classification, semantic matching, training & serialization |
+| **Database & Auth** | Supabase (`@supabase/supabase-js`, PostgreSQL, Row Level Security, RPC) | User authentication, per-role access control, relational storage |
+| **Notifications** | Resend REST API (`EMAIL_PROVIDER=resend`) | Department alert delivery (`Store Operations`, `Supply Chain`, `Merchandising`, `Digital`, `HR`) |
+
+---
+
+## 11. Database Design
+
+Defined across `supabase/migrations/001`–`005`:
+
+| Table / View / Function | Role & Key Relationships |
+|---|---|
+| `public.stores` | Authoritative store master (`store_id` PK, `store_name`, `city`, `region`, `is_active`), pre-seeded with `HYD-024` and regional `ST-*` stores. Readable by both `anon` and `authenticated`. |
+| `public.profiles` | User profile & role metadata (`id` FK → `auth.users(id)`, `role`, `department`, `store_id`, `region`). |
+| `public.feedback_records` | Original customer & employee submissions (`id`, nullable `user_id` for public customer submissions, `store_id`, `region`, `source`, `source_type`, `submitter_role`, `feedback_text`, `rating`, `canonical_issue_id`, `store_group_key`). |
+| `public.ml_predictions` | ML model output linked by `feedback_id` FK → `feedback_records.id` (`issue_type`, `severity`, `actionable`, `department`, `confidence`, `priority`, `model_version`, `prediction_status`). |
+| `public.action_items` | Consolidated store-level tasks (`prediction_id` FK → `ml_predictions.id`, `store_id`, `canonical_issue_id`, `store_group_key`, `combined_priority_score`, `customer_report_count`, `employee_report_count`, `assigned_department`, `status`, `linked_feedback_ids`). |
+| `public.action_item_feedback_links` | Many-to-many link table mapping grouped `action_item_id` rows to every supporting `feedback_id`. |
+| `public.email_notifications` | Tracks Resend email delivery state (`feedback_id` unique, `assigned_department`, `recipient_email`, `status`: `pending`/`sent`/`failed`, `attempts`, `error_message`, `provider_message_id`). |
+| `public.department_email_settings` | Per-manager custom department recipient overrides with RLS blocking customer and employee edits. |
+| `public.unified_store_feedback_view` | `WITH (security_invoker = true)` view joining feedback, predictions, action items, and email notifications under caller RLS. |
+| `public.is_internal_staff()` & `public.submit_public_customer_feedback(...)` | Helper function allowing internal staff (`employee`/`manager`) to read shared store feedback while keeping customers isolated, and `SECURITY DEFINER` RPC enabling anonymous customer inserts without granting `anon` any `SELECT` table access. |
+
+---
+
+## 12. Project Folder Structure
 
 ```text
 Zenith-2K26-main/
-├── ml/                         # Core Python AI/ML, business rules & FastAPI backend
-│   ├── features.py             # Text normalization (typos, Hinglish, harm signals) & TF-IDF feature builder
-│   ├── train.py                # 5-fold CV training & calibration for all 5 Scikit-learn artifacts
-│   ├── predict.py              # Hybrid LinearSVC + CalibratedClassifierCV + LSA semantic inference + guardrails
-│   ├── detector.py             # Causal weekly emerging-incident detector & store ID recovery
-│   ├── unification.py          # Canonical store matching, issue grouping & combined priority scoring
-│   ├── insights.py             # Summary, regional brief & KPI builder (outputs/intelligence_summary.json)
-│   ├── email_service.py        # Resend HTTP API client & department recipient configuration
-│   ├── supabase_store.py       # Supabase REST + RPC persistence with RLS & fallback handling
-│   └── api.py                  # FastAPI REST endpoints (/api/v1/predict, /overview, /dashboard, /stores, /notifications/*)
-├── src/                        # React 19 + TypeScript + Tailwind frontend (Interface layer)
-│   ├── components/             # Auth portals, public customer form, layouts, shared UI components
-│   ├── pages/                  # Overview, Employee Feedback, Problem Categories, Rising Problems, Store Reports, Take Action, AI Performance, Settings
-│   ├── services/               # supabaseDataService.ts & intelligenceService.ts (API + direct Supabase fallback)
-│   ├── types/                  # Strict TypeScript domain contracts (src/types/intelligence.ts)
-│   └── lib/                    # Supabase browser client initialization
-├── supabase/migrations/        # Non-destructive PostgreSQL + RLS SQL migrations (001 through 005)
-├── data/                       # RT-05 synthetic training data, taxonomy, store master & unseen_eval.csv
-├── models/                     # Trained .joblib artifacts (5 Scikit-learn models)
-├── outputs/                    # Generated cv_metrics.json, intelligence_summary.json, regional_briefs.md
-└── tests/                      # Automated Python unittest suites (test_email_notifications.py, test_unified_store_intelligence.py)
+├── ml/                                 # Python ML & FastAPI backend
+│   ├── api.py                          # FastAPI REST endpoints & unified dashboard aggregation
+│   ├── features.py                     # Text normalization, TF-IDF vectorizers & harm signals
+│   ├── train.py                        # 5-fold CV trainer & calibrator for all 5 models
+│   ├── predict.py                      # Hybrid inference, confidence gating & safety floor rules
+│   ├── unification.py                  # Store ID canonicalization, grouping & combined priority
+│   ├── detector.py                     # Emerging surge detector & store ID regex recovery
+│   ├── insights.py                     # Generates outputs/intelligence_summary.json & regional briefs
+│   ├── supabase_store.py               # Role-aware Supabase REST / RPC client
+│   └── email_service.py                # Resend email builder, sender & department routing
+├── src/                                # React + TypeScript frontend
+│   ├── pages/
+│   │   ├── OverviewPage.tsx            # Operational KPI summary & trends
+│   │   ├── EmployeeFeedbackPage.tsx    # Unified Customer + Employee store workspace
+│   │   ├── IssueExplorerPage.tsx       # Problem Categories & taxonomy explorer
+│   │   ├── EmergingAlertsPage.tsx      # Rising Problems detection view
+│   │   ├── RegionalReportsPage.tsx     # Weekly store & regional briefs
+│   │   ├── ActionCenterPage.tsx        # Unified Take Action task queue
+│   │   ├── PerformanceAccuracyPage.tsx # ML benchmarks & live model tracking
+│   │   └── SettingsPage.tsx            # Department email & workspace configuration
+│   ├── components/                     # Auth portals, CustomerPublicFeedbackPage, TestMLPredictionPanel, layouts
+│   ├── services/                       # supabaseDataService.ts & intelligenceService.ts
+│   ├── types/intelligence.ts           # TypeScript interfaces
+│   └── lib/supabaseClient.ts           # Browser Supabase client
+├── supabase/migrations/                # SQL migrations 001 through 005
+├── data/                               # RT-05 datasets (feedback.csv, labels, store_master.csv, unseen_eval.csv)
+├── models/                             # Saved Scikit-learn .joblib artifacts (5 models)
+├── outputs/                            # cv_metrics.json, intelligence_summary.json, regional_briefs.md
+├── tests/                              # test_email_notifications.py & test_unified_store_intelligence.py
+├── evaluate.py                         # Official RT-05 scoring script
+├── package.json                        # Frontend dependencies & scripts
+├── vite.config.ts                      # Vite config & /api proxy to 127.0.0.1:8000
+├── .env.example                        # Environment variable template (no secrets)
+└── README.md                           # Project documentation
 ```
 
 ---
 
-## 4. The Five Saved Scikit-learn Models (`models/`)
-
-1. **`issue_type_model.joblib`**: Multi-class `LinearSVC` (`C=0.5`, `class_weight="balanced"`) over word `(1,2)` + char-wb `(3,5)` TF-IDF features predicting 33 classes (`IT01`–`IT30` + `NI01`–`NI03`).
-2. **`issue_calibrator.joblib`**: 5-fold sigmoid `CalibratedClassifierCV` over `LinearSVC` providing calibrated probability confidence scores for manual-review thresholding.
-3. **`semantic_model.joblib`**: `TfidfVectorizer` + 128-component `TruncatedSVD` (LSA) + L2 `Normalizer` producing class centroids and a retail-domain centroid for synonym rescue and non-retail relevance checking.
-4. **`severity_model.joblib`**: `LinearSVC` (`C=0.5`, `class_weight="balanced"`) over text TF-IDF + predicted issue context + `has_harm_signal` + taxonomy policy-severity floor enforcement (`low`, `medium`, `high`, `critical`).
-5. **`actionable_model.joblib`**: `LinearSVC` (`C=0.5`, `class_weight="balanced"`) + non-issue (`NI01`–`NI03`) guardrail predicting binary actionability (`0` / `1`).
-
----
-
-## 5. Installation & Running Locally
+## 13. Installation and Setup
 
 ### Prerequisites
-- **Node.js** >= 18 and **npm**
-- **Python** >= 3.11 (tested on Python 3.14)
+- **Node.js** `>= 18` and **npm**
+- **Python** `>= 3.11` (tested on Python `3.14`)
 
-### 1. Environment Variables
-Copy `.env.example` to `.env` and fill in your credentials (never commit `.env` or API keys):
-
+### Step 1: Clone & Configure Environment Variables
 ```bash
-VITE_SUPABASE_URL=https://<your-project>.supabase.co
-VITE_SUPABASE_ANON_KEY=<your-supabase-anon-key>
+git clone https://github.com/rakshithag1311/Zenith-2K26.git
+cd Zenith-2K26
+```
 
+Create a `.env` file based on `.env.example` (never commit `.env` or any API keys):
+
+```env
+# Supabase public client settings
+VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
+
+# Resend backend email alert configuration (server-side only)
 EMAIL_PROVIDER=resend
 EMAIL_FROM=PulseIQ Alerts <onboarding@resend.dev>
-RESEND_API_KEY=<your-resend-api-key>
+RESEND_API_KEY=your-resend-api-key
 
-DEPT_EMAIL_STORE_OPS=ops@example.com
-DEPT_EMAIL_SUPPLY_CHAIN=supply@example.com
-DEPT_EMAIL_MERCHANDISING=merch@example.com
+DEPT_EMAIL_STORE_OPS=storeops@example.com
+DEPT_EMAIL_SUPPLY_CHAIN=supplychain@example.com
+DEPT_EMAIL_MERCHANDISING=merchandising@example.com
 DEPT_EMAIL_DIGITAL=digital@example.com
 DEPT_EMAIL_HR=hr@example.com
 
-EMAIL_TEST_MODE=false
-ALERT_TEST_EMAIL=
+# Prototype safety toggle (keep true during testing; set false with verified domain for production)
+EMAIL_TEST_MODE=true
+ALERT_TEST_EMAIL=your-test-inbox@example.com
 ```
 
-> **Security**: `RESEND_API_KEY` and all email transport logic stay strictly on the FastAPI backend. Frontend environment variables contain only public `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+### Step 2: Apply Supabase SQL Migrations
+In **Supabase Dashboard → SQL Editor → New Query**, run the five migration files in strict order:
+1. [001_complete_pulseiq_schema.sql](supabase/migrations/001_complete_pulseiq_schema.sql)
+2. [002_email_notifications.sql](supabase/migrations/002_email_notifications.sql)
+3. [003_department_email_settings.sql](supabase/migrations/003_department_email_settings.sql)
+4. [004_unified_store_intelligence.sql](supabase/migrations/004_unified_store_intelligence.sql)
+5. [005_shared_store_feedback_rls.sql](supabase/migrations/005_shared_store_feedback_rls.sql)
 
-### 2. Supabase Database Setup
-Run the SQL migration files inside **Supabase Dashboard → SQL Editor → New Query** in exact numeric order:
-1. `supabase/migrations/001_complete_pulseiq_schema.sql`
-2. `supabase/migrations/002_email_notifications.sql`
-3. `supabase/migrations/003_department_email_settings.sql`
-4. `supabase/migrations/004_unified_store_intelligence.sql`
-5. `supabase/migrations/005_shared_store_feedback_rls.sql`
-
-### 3. Install Dependencies & Run Servers
+### Step 3: Install Dependencies & Start Both Servers
 ```bash
 # Install frontend packages
 npm install
 
-# Install backend Python dependencies
+# Install Python backend & ML dependencies
 pip install fastapi uvicorn pydantic pandas numpy scikit-learn joblib
+```
 
-# Terminal 1: Start FastAPI ML & API backend (port 8000)
+Open two terminals in the project root:
+
+```bash
+# Terminal 1: Start FastAPI backend + ML API (http://127.0.0.1:8000)
 python -m uvicorn ml.api:app --host 127.0.0.1 --port 8000
 
-# Terminal 2: Start Vite React dev server (port 3000, proxies /api -> 127.0.0.1:8000)
+# Terminal 2: Start Vite React frontend (http://localhost:3000)
 npm run dev
 ```
 
-Open `http://localhost:3000/` in your browser.
-
----
-
-## 6. Actual Evaluation Results & Automated Verification
-
-### ML Holdout Evaluation (Strict 80/20 Stratified Split, 600 Unseen Rows)
-| Model / Metric | Accuracy | Precision | Recall | F1-Score | Notes |
-|---|---:|---:|---:|---:|---|
-| **Issue Type (`issue_type_model.joblib`, 33 classes)** | 92.17% | 0.9277 (Macro) | 0.9079 (Macro) | 0.9129 (Macro) | Weighted-F1: 0.9212 |
-| **Issue Calibrator (`issue_calibrator.joblib`)** | — | — | — | — | Mean prob: 0.7593 (correct) vs 0.3371 (wrong) |
-| **Semantic LSA (`semantic_model.joblib`)** | 47.00% | — | — | 0.4650 (Macro) | Used for domain gating & OOV fallback |
-| **Severity (`severity_model.joblib` + floor)** | 91.17% | 0.927 (Macro) | 0.834 (Macro) | 0.9107 (Weighted) | `critical` F1: 0.800 (sup=9), `high` 0.861, `medium` 0.882, `low` 0.943 |
-| **Actionable (`actionable_model.joblib` + guardrail)** | 97.17% | 0.9615 | 0.9915 | 0.9763 (Binary) | Non-issue categories locked to `0` |
-| **Department Routing (5 functions)** | 94.50% | — | — | 0.9466 (Macro) | Derived from Issue Type taxonomy |
-
-- **5-Fold Cross-Validation (`python -m ml.train`, 3,069 rows)**: Combined classification score `0.9354` (Issue Macro-F1 `0.9227`, Severity Weighted-F1 `0.9231`, Actionable F1 `0.9733`).
-- **Unseen Generalisation (`data/unseen_eval.csv`)**: **40/40 passed** across paraphrases, complex English, synonyms, typos, short messages, Hinglish, non-retail noise, and ambiguous inputs.
-- **Automated Test Suite (`python -m unittest discover -s tests -v`)**: **24/24 passed** (`0` failures; mocks external Supabase & Resend HTTP transport).
-
-## 7. Running Automated Tests & Model Training
-
+### Step 4: Run Tests, Linter & Build
 ```bash
-# Run backend ML, store unification, API, and email notification tests
+# Backend ML, unification, routing & API test suite (24 tests, mocked external HTTP)
 python -m unittest discover -s tests -v
 
-# Run frontend TypeScript check (including strict unused check) and production build
+# Strict TypeScript type & unused-symbol checks
 npm run lint
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+
+# Production build
 npm run build
-
-# Retrain all 5 Scikit-learn models & regenerate evaluation/intelligence summaries
-python -m ml.train
-python -m ml.insights
-
-# Run official RT-05 competition evaluator on batch predictions
-python -m ml.predict
-python evaluate.py --submission submission/R5_predictions.csv --truth data/feedback_labels_train.csv --out score.json
 ```
 
 ---
 
-## 8. Attribution, AI Assistance & Third-Party Notices
+## 14. Example Feedback Processing
 
-In accordance with hackathon originality and transparency guidelines:
-- **Project Design & Team Contributions**: Retail RT-05 problem formulation, unified customer–employee store-level workflow (`HYD-024` / store catalog integration), combined priority logic, UI/UX customization, Supabase RLS architecture, and end-to-end product verification were designed and integrated by the project author/team (**Rakshita G / `rakshithag1311`**).
-- **AI-Assisted Development**: Portions of the refactoring, ML pipeline tuning (`ml/features.py`, `ml/predict.py`, `ml/unification.py`), FastAPI endpoint wiring, React/TypeScript components, SQL migrations (`004`–`005`), and automated unit tests were developed with AI coding assistant support (Google Antigravity / Gemini), reviewed and tested against the repository test suite.
-- **Third-Party Open-Source Libraries & Services**:
-  - Frontend: **React** (`react`, `react-dom`), **Vite**, **TypeScript**, **Tailwind CSS** (`@tailwindcss/vite`), **Lucide React** icons, **Recharts**, **Three.js**, **Motion** (MIT / Apache-2.0 open-source licenses).
-  - Backend / ML: **FastAPI**, **Uvicorn**, **Pydantic**, **Scikit-learn**, **pandas**, **NumPy**, **joblib** (MIT / BSD-3-Clause licenses).
-  - Infrastructure / APIs: **Supabase** (`@supabase/supabase-js` & PostgreSQL RLS), **Resend** transactional email API.
-- **Starter Dataset & Challenge Scaffold**: Synthetic retail dataset (`data/feedback.csv`, `data/feedback_labels_train.csv`, `data/issue_taxonomy.csv`, `data/store_master.csv`, `data/week_calendar.csv`) and `evaluate.py` originate from the **TalentAP Mega Hackathon 2026 — R5 Voice-of-Store Engine** challenge pack (`PACK_README.md`). No proprietary customer data is included.
+Consider Store **HYD-024** receiving two independent reports:
+
+1. **Customer (`in_app`) submits:** `"The freezer is not working and ice cream is melting."`
+   - **ML Output:** `issue_type_id = IT10` (`Refrigeration / cold-chain failure`), `severity = high`, `actionable = 1`, `department = Store Operations`, `resolved_store_id = HYD-024`, `store_group_key = HYD-024::IT10`, `source_label = Customer`.
+2. **Employee (`staff_shift_note`) submits:** `"The freezer has stopped working since morning."`
+   - **ML Output:** `issue_type_id = IT10`, `severity = high`, `actionable = 1`, `department = Store Operations`, `resolved_store_id = HYD-024`, `store_group_key = HYD-024::IT10`, `source_label = Employee`.
+3. **Unified Result:**
+   - Both original messages remain intact and visible in the **Employee Feedback** workspace for `HYD-024`.
+   - **Take Action** groups them into one store-level issue (`HYD-024::IT10`) showing `1 Customer Report` + `1 Employee Report`, combined priority `High`, and routes one consolidated alert workflow to **Store Operations** without creating duplicate action tasks.
 
 ---
 
-## 9. Known Limitations & Future Improvements
+## 15. Handling Unknown Feedback
 
-- **Live Database SQL Execution**: Because only `VITE_SUPABASE_ANON_KEY` (no service-role or direct Postgres credentials) is configured in local `.env`, migrations `001`–`005` must be executed manually in the Supabase SQL Editor before live cross-account RLS and `submit_public_customer_feedback` RPC run natively in Supabase. When unapplied, the backend falls back to `ml/.public_customer_queue.local.json` and syncs into Supabase once an authenticated employee loads the workspace.
-- **Low-Resource Categories & Multi-Label Splitting**: Categories with small labelled sample counts (`IT09`, `IT10`, `IT18`, `IT08`) still have lower recall than high-volume classes; multi-issue messages currently assign the dominant/highest-safety single primary category rather than emitting multiple taxonomy tags per record.
-- **Email Test Mode Default**: Keep `EMAIL_TEST_MODE=false` when moving from prototype verification to production department recipients, and verify a custom sending domain in Resend when delivering outside the Resend onboarding sandbox.
+PulseIQ separates non-retail noise from genuine unfamiliar store issues using three prediction outcomes:
+
+- **Recognised Issue (`recognised`):** High-confidence match to `IT01`–`IT30` or `NI01`–`NI02`.
+- **Non-Retail / Irrelevant (`irrelevant`):** Messages lacking retail domain context (for example, weather queries, sports commentary, code snippets, or gibberish) map to `NI03` with `actionable = 0` so no false store task or email is created.
+- **Unmatched / Ambiguous Retail (`new_retail_review`):** When text contains retail or service cues (for example `"The kids ball pit slide in the mall lobby is cracked"` or `"something is not right here"`) but calibrated confidence is below threshold, PulseIQ preserves the feedback record, assigns `Needs Manual Review`, and returns a helpful non-error message:
+  > *"This appears to be a retail-related issue, but we could not confidently match it to an existing category. It has been flagged for further review."*
+
+---
+
+## 16. Business Impact
+
+- **Faster Cold-Chain & Safety Response:** Policy severity floors + harm signal features elevate food safety, allergen, hygiene, and slip hazards immediately instead of letting low-severity complaint volume bury them.
+- **Zero Lost Cross-Channel Signals:** Correlating customer reviews with internal shift notes confirms real store breakdowns (`2+` independent sources) faster while avoiding duplicate work orders.
+- **Clear Accountability:** Every issue maps cleanly to one of five retail departments (`Store Operations`, `Supply Chain`, `Merchandising`, `Digital`, `HR`) with transparent evidence quotes and tracked escalation status.
+
+---
+
+## 17. Current Implementation Status
+
+| Area | Current Status | Details |
+|---|---|---|
+| **Frontend UI & Unified Workspace** | **Implemented & Verified** | TypeScript checks (`tsc --noEmit --noUnusedLocals --noUnusedParameters`) and Vite production build (`npm run build`) pass with 0 errors and 0 warnings; running live on `http://localhost:3000/`. |
+| **5-Model Scikit-learn ML Pipeline** | **Implemented & Verified** | Loaded live on `http://127.0.0.1:8000` (`modelsLoadedCount: 5`); 80/20 holdout evaluated (`92.17%` issue acc, `91.17%` severity acc, `97.17%` actionable acc), `40/40` `unseen_eval.csv`, and `24/24` Python `unittest` pass. |
+| **Customer + Employee Store Grouping & Priority** | **Implemented & Tested** | Verified in unit/API integration tests and live `/api/v1/predict` checks across `HYD-024`, `ST-BLR-01`, and custom named stores. |
+| **Supabase Migrations (`001`–`005`)** | **Pending Live DB Execution** | Migration SQL files are committed and ready, but not yet applied to the live Supabase project (`ejxsuqzvabhhuvycicdk` still returns `404` on `stores`/`email_notifications`/`submit_public_customer_feedback` RPC). A temporary local backend sync queue bridges public customer submissions until migrations are executed in Supabase. |
+| **Resend Production Email Delivery** | **Test Mode / Pending Domain** | 14 unit tests pass using mocked Resend responses. `.env` currently runs with `EMAIL_TEST_MODE=true` and `onboarding@resend.dev`; live multi-department delivery requires verifying a custom domain in Resend and disabling `EMAIL_TEST_MODE`. |
+
+### Attribution, AI Assistance & Dataset Credits
+- **Team Work:** Problem framing, unified customer–employee store intelligence workflow, combined priority design, UI integration, and end-to-end verification by the PulseIQ / Zenith 2K26 team (`rakshithag1311`).
+- **AI-Assisted Development:** Parts of the codebase refactoring, ML pipeline tuning, SQL migration drafting, and automated test authoring were assisted by AI coding tools (Google Antigravity / Gemini) and verified against the project test suites.
+- **Third-Party Libraries & Datasets:** React, Vite, TypeScript, Tailwind CSS, Recharts, Three.js, FastAPI, Scikit-learn, Supabase, Resend, and the RT-05 synthetic dataset & `evaluate.py` scaffold from TalentAP Mega Hackathon 2026 (`PACK_README.md`).
+
+---
+
+## 18. Future Enhancements
+
+- **Apply Migrations `001`–`005` & Enable Supabase Realtime:** Execute all SQL migrations on the live Supabase project and subscribe to Postgres changes so employees see incoming customer reports instantly without manual refresh.
+- **Multi-Label Issue Splitting:** Split compound feedback sentences reporting multiple distinct breakdowns into separate linked taxonomy tags automatically.
+- **Expanded Training Data for Rare Classes:** Collect additional labelled records for lower-support classes (`IT09`, `IT10`, `IT18`, `IT08`) and verify a custom Resend sending domain for production alerts.
+- **Frontend E2E Testing & Code Splitting:** Add Playwright/Vitest UI tests and lazy-load dashboard routes to reduce initial JS chunk size.
+
+---
+
+## 19. Conclusion
+
+PulseIQ demonstrates how practical machine learning, clear architectural separation, and store-level unification can turn fragmented retail noise into reliable operational action. By connecting public and in-app customer voices directly with employee floor notes under exact Store IDs—while preserving uncertainty handling, safety escalation rules, and honest persistence—PulseIQ helps retail teams spot critical store problems earlier and resolve them with confidence.
