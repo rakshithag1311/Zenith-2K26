@@ -11,6 +11,7 @@ import os
 import re
 import smtplib
 import ssl
+import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -18,7 +19,46 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from ml.supabase_store import _load_env_file, update_env_file_vars
+from ml.supabase_store import ROOT, _load_env_file, update_env_file_vars
+
+_LOCAL_EMAIL_CONFIG_PATH = ROOT / "ml" / ".department_emails.local.json"
+_LOCAL_CONFIG_LOCK = threading.Lock()
+
+
+def _load_local_email_config() -> Dict[str, str]:
+    """Read UI-saved department email settings without modifying `.env`."""
+    with _LOCAL_CONFIG_LOCK:
+        if not _LOCAL_EMAIL_CONFIG_PATH.exists():
+            return {}
+        try:
+            data = json.loads(_LOCAL_EMAIL_CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v).strip() for k, v in data.items() if k}
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {}
+
+
+def _write_local_email_config(updates: Dict[str, str]) -> Path:
+    """Atomically persist Settings-managed email values to `ml/.department_emails.local.json` and `os.environ`."""
+    with _LOCAL_CONFIG_LOCK:
+        current: Dict[str, str] = {}
+        if _LOCAL_EMAIL_CONFIG_PATH.exists():
+            try:
+                loaded = json.loads(_LOCAL_EMAIL_CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    current = {str(k): str(v).strip() for k, v in loaded.items() if k}
+            except (OSError, json.JSONDecodeError):
+                current = {}
+        for k, v in updates.items():
+            clean_v = str(v).strip()
+            current[str(k)] = clean_v
+            if clean_v:
+                os.environ[str(k)] = clean_v
+            else:
+                os.environ.pop(str(k), None)
+        _LOCAL_EMAIL_CONFIG_PATH.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    return _LOCAL_EMAIL_CONFIG_PATH
 
 CANONICAL_DEPARTMENTS = (
     "Store Operations",
@@ -59,7 +99,10 @@ class EmailSendResult:
 
 
 def _get_config_value(key: str, default: str = "") -> str:
-    """Read a config value from process environment first, then `.env`."""
+    """Read config value: Settings local store (if present), process env, then `.env`."""
+    local_cfg = _load_local_email_config()
+    if key in local_cfg:
+        return local_cfg[key] or default
     env_val = os.getenv(key)
     if env_val is not None and env_val.strip():
         return env_val.strip()
@@ -81,12 +124,12 @@ def _is_test_mode_enabled() -> bool:
 
 
 def get_department_email_map() -> Dict[str, Optional[str]]:
-    """Return the configured recipient email for each of the 5 departments."""
-    test_fallback = (_get_config_value("ALERT_TEST_EMAIL") or None) if _is_test_mode_enabled() else None
+    """Return the effective recipient email for each of the 5 departments."""
+    test_override = (_get_config_value("ALERT_TEST_EMAIL") or None) if _is_test_mode_enabled() else None
     mapping: Dict[str, Optional[str]] = {}
     for dept in CANONICAL_DEPARTMENTS:
         env_var = DEPARTMENT_ENV_VARS[dept]
-        configured = _get_config_value(env_var) or test_fallback
+        configured = test_override if test_override else (_get_config_value(env_var) or None)
         mapping[dept] = configured
     return mapping
 
@@ -194,7 +237,10 @@ def save_department_email_config(
             if not effective_test or not _is_valid_email(effective_test):
                 raise ValueError("Enter a valid Test Recipient Email before enabling Prototype Test Mode.")
 
-    update_env_file_vars(env_updates, env_path=env_path)
+    if env_path is not None:
+        update_env_file_vars(env_updates, env_path=env_path)
+    else:
+        _write_local_email_config(env_updates)
     return normalized, get_email_config_status(include_recipients=True)
 
 
@@ -245,9 +291,18 @@ def resolve_department_recipient(department: Optional[str]) -> Tuple[Optional[st
         return None, None, f"Department '{department}' is not configured for urgent email routing."
 
     env_var = DEPARTMENT_ENV_VARS[canonical]
+    if _is_test_mode_enabled():
+        test_recipient = _get_config_value("ALERT_TEST_EMAIL")
+        if test_recipient:
+            if not _is_valid_email(test_recipient):
+                return (
+                    canonical,
+                    None,
+                    f"Invalid test recipient email address configured (ALERT_TEST_EMAIL): '{test_recipient}'.",
+                )
+            return canonical, test_recipient, None
+
     recipient = _get_config_value(env_var)
-    if not recipient and _is_test_mode_enabled():
-        recipient = _get_config_value("ALERT_TEST_EMAIL")
     if not recipient:
         return (
             canonical,

@@ -595,7 +595,7 @@ export function SettingsPage({ onNotify, initialTab }: SettingsPageProps) {
                   {testEmailError && <p className="text-[11px] text-[#B83B33] mt-1">{testEmailError}</p>}
                 </div>
                 <div className="text-[11px] text-[#5A604D] pt-1 sm:pt-5">
-                  Any department with its own email filled above always overrides this fallback. Turn Test Mode OFF for production delivery.
+                  When Test Mode is ON, all department alerts route to Test Recipient Email for Resend sandbox testing. Turn Test Mode OFF to route each department to its own address above.
                 </div>
               </div>
             </div>

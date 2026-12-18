@@ -121,6 +121,9 @@ class EmailNotificationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.store = InMemoryNotificationStore()
         api_module._IN_MEMORY_EMAIL_NOTIFS.clear()
+        self._local_cfg_patch = patch("ml.email_service._load_local_email_config", return_value={})
+        self._local_cfg_patch.start()
+        self.addCleanup(self._local_cfg_patch.stop)
         self.dept_env = {
             "DEPT_EMAIL_STORE_OPS": "ops-test@example.com",
             "DEPT_EMAIL_SUPPLY_CHAIN": "supply-test@example.com",
@@ -475,6 +478,23 @@ class EmailNotificationTests(unittest.TestCase):
             _, email_test, err_test = resolve_department_recipient("Store Operations")
             self.assertEqual(email_test, "personal-test@example.com")
             self.assertIsNone(err_test)
+
+        # Even when DEPT_EMAIL_* is set, explicit EMAIL_TEST_MODE="true" overrides to ALERT_TEST_EMAIL
+        with (
+            patch("ml.email_service._load_env_file", return_value={}),
+            patch.dict(
+                os.environ,
+                {
+                    "DEPT_EMAIL_STORE_OPS": "dept-ops@example.com",
+                    "ALERT_TEST_EMAIL": "personal-test@example.com",
+                    "EMAIL_TEST_MODE": "true",
+                },
+                clear=False,
+            ),
+        ):
+            _, email_override, err_override = resolve_department_recipient("Store Operations")
+            self.assertEqual(email_override, "personal-test@example.com")
+            self.assertIsNone(err_override)
 
     def test_11_config_status_endpoint_is_secret_free_and_blocks_customers(self) -> None:
         from fastapi import HTTPException
