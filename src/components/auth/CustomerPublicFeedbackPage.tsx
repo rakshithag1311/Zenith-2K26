@@ -14,7 +14,7 @@ export function CustomerPublicFeedbackPage({ onBackToPortal }: CustomerPublicFee
   const [rating, setRating] = useState<number>(0);
   const [text, setText] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [submittedInfo, setSubmittedInfo] = useState<{ storeId: string; rating: number } | null>(null);
+  const [submittedInfo, setSubmittedInfo] = useState<{ storeId: string; rating: number; note?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -67,7 +67,11 @@ export function CustomerPublicFeedbackPage({ onBackToPortal }: CustomerPublicFee
         );
         return;
       }
-      setSubmittedInfo({ storeId: res.resolved_store_id || resolvedStoreId || 'Unassigned (Online)', rating });
+      setSubmittedInfo({
+        storeId: res.resolved_store_id || resolvedStoreId || 'Unassigned (Online)',
+        rating,
+        note: res.outcome_status === 'new_retail_review' ? (res.outcome_message ?? undefined) : undefined,
+      });
       window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
       setText('');
       setRating(0);
@@ -123,7 +127,7 @@ export function CustomerPublicFeedbackPage({ onBackToPortal }: CustomerPublicFee
                 <div>
                   <h2 className="text-sm font-bold text-[#2E6F40]">Thank You for Your Feedback!</h2>
                   <p className="text-xs text-[#303329] mt-1">
-                    Our store team has received your message and will review it shortly.
+                    {submittedInfo.note || 'Our store team has received your message and will review it shortly.'}
                   </p>
                   <div className="mt-2.5 flex flex-wrap gap-2 text-[11px] text-[#5A604D]">
                     <span className="px-2 py-0.5 rounded-full bg-[#FAF7EC] border border-[#DCE2C4]">

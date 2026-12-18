@@ -122,7 +122,23 @@ Open `http://localhost:3000/` in your browser.
 
 ---
 
-## 6. Running Automated Tests & Model Training
+## 6. Actual Evaluation Results & Automated Verification
+
+### ML Holdout Evaluation (Strict 80/20 Stratified Split, 600 Unseen Rows)
+| Model / Metric | Accuracy | Precision | Recall | F1-Score | Notes |
+|---|---:|---:|---:|---:|---|
+| **Issue Type (`issue_type_model.joblib`, 33 classes)** | 92.17% | 0.9277 (Macro) | 0.9079 (Macro) | 0.9129 (Macro) | Weighted-F1: 0.9212 |
+| **Issue Calibrator (`issue_calibrator.joblib`)** | — | — | — | — | Mean prob: 0.7593 (correct) vs 0.3371 (wrong) |
+| **Semantic LSA (`semantic_model.joblib`)** | 47.00% | — | — | 0.4650 (Macro) | Used for domain gating & OOV fallback |
+| **Severity (`severity_model.joblib` + floor)** | 91.17% | 0.927 (Macro) | 0.834 (Macro) | 0.9107 (Weighted) | `critical` F1: 0.800 (sup=9), `high` 0.861, `medium` 0.882, `low` 0.943 |
+| **Actionable (`actionable_model.joblib` + guardrail)** | 97.17% | 0.9615 | 0.9915 | 0.9763 (Binary) | Non-issue categories locked to `0` |
+| **Department Routing (5 functions)** | 94.50% | — | — | 0.9466 (Macro) | Derived from Issue Type taxonomy |
+
+- **5-Fold Cross-Validation (`python -m ml.train`, 3,069 rows)**: Combined classification score `0.9354` (Issue Macro-F1 `0.9227`, Severity Weighted-F1 `0.9231`, Actionable F1 `0.9733`).
+- **Unseen Generalisation (`data/unseen_eval.csv`)**: **40/40 passed** across paraphrases, complex English, synonyms, typos, short messages, Hinglish, non-retail noise, and ambiguous inputs.
+- **Automated Test Suite (`python -m unittest discover -s tests -v`)**: **24/24 passed** (`0` failures; mocks external Supabase & Resend HTTP transport).
+
+## 7. Running Automated Tests & Model Training
 
 ```bash
 # Run backend ML, store unification, API, and email notification tests
@@ -144,7 +160,7 @@ python evaluate.py --submission submission/R5_predictions.csv --truth data/feedb
 
 ---
 
-## 7. Attribution, AI Assistance & Third-Party Notices
+## 8. Attribution, AI Assistance & Third-Party Notices
 
 In accordance with hackathon originality and transparency guidelines:
 - **Project Design & Team Contributions**: Retail RT-05 problem formulation, unified customer–employee store-level workflow (`HYD-024` / store catalog integration), combined priority logic, UI/UX customization, Supabase RLS architecture, and end-to-end product verification were designed and integrated by the project author/team (**Rakshita G / `rakshithag1311`**).
@@ -157,7 +173,7 @@ In accordance with hackathon originality and transparency guidelines:
 
 ---
 
-## 8. Known Limitations & Future Improvements
+## 9. Known Limitations & Future Improvements
 
 - **Live Database SQL Execution**: Because only `VITE_SUPABASE_ANON_KEY` (no service-role or direct Postgres credentials) is configured in local `.env`, migrations `001`–`005` must be executed manually in the Supabase SQL Editor before live cross-account RLS and `submit_public_customer_feedback` RPC run natively in Supabase. When unapplied, the backend falls back to `ml/.public_customer_queue.local.json` and syncs into Supabase once an authenticated employee loads the workspace.
 - **Low-Resource Categories & Multi-Label Splitting**: Categories with small labelled sample counts (`IT09`, `IT10`, `IT18`, `IT08`) still have lower recall than high-volume classes; multi-issue messages currently assign the dominant/highest-safety single primary category rather than emitting multiple taxonomy tags per record.

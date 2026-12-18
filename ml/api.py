@@ -1817,29 +1817,16 @@ def predict_single_feedback(
             "Please submit feedback related to store operations, products, services or customer experience."
         )
     elif is_low_conf or outcome_status in {"uncertain", "new_retail_review"}:
-        conf_val = float(pred.get("confidence") or 0.0)
-        if outcome_status == "uncertain" and conf_val < 0.12:
-            outcome_status = "irrelevant"
-            issue_name = "Non-Retail / Irrelevant Input"
-            owner_fn = "None (not actionable)"
-            ui_dept = "None (not actionable)"
-            esc_rule = "No Action Needed"
-            issue_label = "NI03: Spam / irrelevant"
-            outcome_message = (
-                "This feedback doesn't appear to describe a retail-related issue. "
-                "Please submit feedback related to store operations, products, services or customer experience."
-            )
-        else:
-            outcome_status = "new_retail_review"
-            outcome_message = (
-                "This appears to be a retail-related issue, but we could not confidently match it "
-                "to an existing category. It has been flagged for further review."
-            )
-            issue_name = "Needs Review"
-            owner_fn = "Needs Manual Review"
-            ui_dept = "Needs Manual Review"
-            esc_rule = "Needs Manual Review"
-            issue_label = "UNCERTAIN: Needs Review"
+        outcome_status = "new_retail_review"
+        outcome_message = (
+            "This appears to be a retail-related issue, but we could not confidently match it "
+            "to an existing category. It has been flagged for further review."
+        )
+        issue_name = "Needs Review"
+        owner_fn = "Needs Manual Review"
+        ui_dept = "Needs Manual Review"
+        esc_rule = "Needs Manual Review"
+        issue_label = "UNCERTAIN: Needs Review"
     else:
         issue_name = str(tax_match["issue_type"])
         owner_fn = str(tax_match["owner_function"])

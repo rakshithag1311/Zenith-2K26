@@ -596,6 +596,19 @@ class UnifiedStoreIntelligenceTests(unittest.TestCase):
         self.assertEqual(hinglish_ac["issue_type_id"], "IT11")
         self.assertEqual(hinglish_ac["department"], "Store Operations")
 
+        unmatched = api_module.predict_single_feedback(
+            PredictRequest(
+                text="The kids ball pit slide in the mall lobby is cracked",
+                channel="online_review",
+                store_id="HYD-024",
+                save_to_supabase=False,
+            ),
+            authorization=None,
+        )
+        self.assertEqual(unmatched["outcome_status"], "new_retail_review")
+        self.assertEqual(unmatched["department"], "Needs Manual Review")
+        self.assertIn("flagged for further review", unmatched["outcome_message"])
+
         # 3. Empty/whitespace input rejection (422) and rapid duplicate dedup in queue
         with self.assertRaises(HTTPException) as ctx:
             api_module.predict_single_feedback(
