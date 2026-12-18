@@ -6,30 +6,6 @@ PulseIQ is an AI/ML-powered store-level retail intelligence platform that conver
 
 ---
 
-## Table of Contents
-
-1. [Project Title and Introduction](#1-project-title-and-introduction)
-2. [Problem Statement](#2-problem-statement)
-3. [Our Approach](#3-our-approach)
-4. [How PulseIQ Works](#4-how-pulseiq-works)
-5. [Key Features](#5-key-features)
-6. [AI/ML Intelligence](#6-aiml-intelligence)
-7. [System Architecture](#7-system-architecture)
-8. [Architecture Diagram](#8-architecture-diagram)
-9. [End-to-End Workflow Diagram](#9-end-to-end-workflow-diagram)
-10. [Technology Stack](#10-technology-stack)
-11. [Database Design](#11-database-design)
-12. [Project Folder Structure](#12-project-folder-structure)
-13. [Installation and Setup](#13-installation-and-setup)
-14. [Example Feedback Processing](#14-example-feedback-processing)
-15. [Handling Unknown Feedback](#15-handling-unknown-feedback)
-16. [Business Impact](#16-business-impact)
-17. [Current Implementation Status](#17-current-implementation-status)
-18. [Future Enhancements](#18-future-enhancements)
-19. [Conclusion](#19-conclusion)
-
----
-
 ## 1. Project Title and Introduction
 
 **PulseIQ (Voice-of-Store Engine)** is a unified store operations and feedback intelligence application designed for multi-store retail chains such as **Saffron Retail Group** (60 stores across South, West, North, East, and Central regions, plus web and mobile commerce).
@@ -81,18 +57,42 @@ PulseIQ solves this with four practical design principles:
 
 ## 5. Key Features
 
-- **Unified Customer + Employee Workspace ([EmployeeFeedbackPage.tsx](src/pages/EmployeeFeedbackPage.tsx)):** Displays all customer and employee reports side by side with clear `Customer` / `Employee` labels, filters (Source, Store, Region, Issue Category, Severity, Combined Priority, Date, Search), summary KPI cards, an **All Messages** stream, and a **Grouped By Store** view.
-- **Public Customer Submission Flow ([CustomerPublicFeedbackPage.tsx](src/components/auth/CustomerPublicFeedbackPage.tsx)):** Dedicated customer entry point sharing the exact same canonical store list (`GET /api/v1/stores`) and star ratings without exposing internal employee workspaces.
-- **Combined Priority & Consolidated Take Action ([ActionCenterPage.tsx](src/pages/ActionCenterPage.tsx)):** Prevents duplicate action tasks for the same store problem while showing customer count, employee count, combined priority score, supporting evidence quotes, status workflow (`Open`, `In Progress`, `Resolved`, `Rejected`), and failed-alert retry buttons.
-- **Rising Problems Detector ([detector.py](ml/detector.py), [EmergingAlertsPage.tsx](src/pages/EmergingAlertsPage.tsx)):** Detects emerging week-over-week store/issue surges using historical records without leaking future data.
-- **Regional & Store Reports ([RegionalReportsPage.tsx](src/pages/RegionalReportsPage.tsx)):** Summarizes top 5 issues, severity mix, affected stores, weekly trends, supporting evidence quotes, and downloadable brief exports per region and store.
-- **Problem Categories Explorer ([IssueExplorerPage.tsx](src/pages/IssueExplorerPage.tsx)):** Tracks volume, weekly trends, affected store counts, actionability, and category-level customer vs. employee evidence across the 30-category retail taxonomy.
-- **AI Performance Benchmark View ([PerformanceAccuracyPage.tsx](src/pages/PerformanceAccuracyPage.tsx)):** Displays live user submission counts alongside 5-fold cross-validation metrics, per-department precision/recall/F1, and the severity confusion matrix.
-- **Resend Email Alert Routing & Settings ([email_service.py](ml/email_service.py), [SettingsPage.tsx](src/pages/SettingsPage.tsx)):** Configures per-department recipients (`DEPT_EMAIL_*`), tracks delivery status in `email_notifications`, prevents duplicate sends, reports missing configuration accurately, and supports manual retries.
+- **Unified Customer + Employee Workspace (`src/pages/EmployeeFeedbackPage.tsx`):** Displays all customer and employee reports side by side with clear `Customer` / `Employee` labels, filters (Source, Store, Region, Issue Category, Severity, Combined Priority, Date, Search), summary KPI cards, an **All Messages** stream, and a **Grouped By Store** view.
+- **Public Customer Submission Flow (`src/components/auth/CustomerPublicFeedbackPage.tsx`):** Dedicated customer entry point sharing the exact same canonical store list (`GET /api/v1/stores`) and star ratings without exposing internal employee workspaces.
+- **Combined Priority & Consolidated Take Action (`src/pages/ActionCenterPage.tsx`):** Prevents duplicate action tasks for the same store problem while showing customer count, employee count, combined priority score, supporting evidence quotes, status workflow (`Open`, `In Progress`, `Resolved`, `Rejected`), and failed-alert retry buttons.
+- **Rising Problems Detector (`ml/detector.py`, `src/pages/EmergingAlertsPage.tsx`):** Detects emerging week-over-week store/issue surges using historical records without leaking future data.
+- **Regional & Store Reports (`src/pages/RegionalReportsPage.tsx`):** Summarizes top 5 issues, severity mix, affected stores, weekly trends, supporting evidence quotes, and downloadable brief exports per region and store.
+- **Problem Categories Explorer (`src/pages/IssueExplorerPage.tsx`):** Tracks volume, weekly trends, affected store counts, actionability, and category-level customer vs. employee evidence across the 30-category retail taxonomy.
+- **AI Performance Benchmark View (`src/pages/PerformanceAccuracyPage.tsx`):** Displays live user submission counts alongside 5-fold cross-validation metrics, per-department precision/recall/F1, and the severity confusion matrix.
+- **Resend Email Alert Routing & Settings (`ml/email_service.py`, `src/pages/SettingsPage.tsx`):** Configures per-department recipients (`DEPT_EMAIL_*`), tracks delivery status in `email_notifications`, prevents duplicate sends, reports missing configuration accurately, and supports manual retries.
 
 ---
 
-## 6. AI/ML Intelligence
+## 6. Testing & Validation
+
+Testing was performed during PulseIQ development to verify core system functionality across feedback submission, machine learning analysis, routing, dashboards, persistence, and notifications.
+
+| Test Scenario | What Was Checked | Current Outcome |
+|---|---|---|
+| Customer Feedback | Public & in-app customer submission and ML analysis | Verified in API endpoints & automated tests; live DB direct RPC pending migration `005` |
+| Employee Feedback | Employee shift-note submission and analysis | Verified in backend API, workspace flow & automated tests |
+| Issue Classification | Identifying retail problems across 33 categories and unseen wording | Passed across `data/unseen_eval.csv` and holdout validation |
+| Severity Detection | Identifying High and Critical safety/operational issues | Passed with policy severity floor enforcement in automated & live ML checks |
+| Department Routing | Assigning issues to the responsible department (`Store Operations`, `Supply Chain`, `Merchandising`, `Digital`, `HR`) | Verified across all 5 departments via ML inference & mocked email routing tests |
+| Database Testing | Saving feedback, predictions, action items, and RLS enforcement in Supabase | Verified with local backend store & mocked DB unit tests; live Supabase migrations `001`–`005` pending execution |
+| Unknown Feedback | Handling unfamiliar or ambiguous retail-related complaints without fabricating categories | Verified fallback message (`Needs Manual Review`) on running API & automated tests |
+| Dashboard Testing | Displaying combined feedback counts, Problem Categories, Rising Problems, and Store Reports | Verified TypeScript checks, production build, and API payload aggregation |
+| Email Notification | Resend delivery behavior, missing recipient handling, duplicate suppression, and retry support | Verified with mocked Resend HTTP transport; live production domain delivery pending `EMAIL_TEST_MODE=false` |
+
+### Testing Observations Discovered During Development
+- ML classification, severity identification, department assignment, and database saving logic worked consistently across tested API and automated scenarios.
+- Department email delivery encountered missing recipient configuration for `Store Operations` during test scenarios, confirming that alerts fail safely with a clear error rather than falsely claiming delivery.
+- Staff shift-note submissions without a specified store token showed an `UNASSIGNED` status during development and were updated to require explicit store identification (`Store Identification Required`) and consistent verification rather than guessing a store.
+- Live Supabase schema checks confirmed that migrations `001`–`005` have not yet been applied on the connected Supabase instance, so public unauthenticated submissions rely on the local backend store-sync queue until SQL migrations are run live.
+
+---
+
+## 7. AI/ML Intelligence
 
 PulseIQ uses **traditional supervised machine learning and semantic matrix decomposition in Scikit-learn** (not an LLM) trained on `data/feedback_labels_train.csv` (`3,000` labelled records) and `data/feedback_expanded_train.csv` (`69` curated domain examples), validated strictly without data leakage.
 
@@ -127,7 +127,7 @@ On a **strict leak-free 80/20 stratified holdout split** (`2,400` train / `600` 
 
 ---
 
-## 7. System Architecture
+## 8. System Architecture
 
 PulseIQ maintains clean separation across four layers:
 
@@ -138,7 +138,7 @@ PulseIQ maintains clean separation across four layers:
 
 ---
 
-## 8. Architecture Diagram
+## 9. Architecture Diagram
 
 ```mermaid
 flowchart TB
@@ -179,7 +179,7 @@ flowchart TB
 
 ---
 
-## 9. End-to-End Workflow Diagram
+## 10. End-to-End Workflow Diagram
 
 ```mermaid
 flowchart LR
@@ -199,7 +199,7 @@ flowchart LR
 
 ---
 
-## 10. Technology Stack
+## 11. Technology Stack
 
 | Layer | Technologies Used | Purpose in PulseIQ |
 |---|---|---|
@@ -212,7 +212,7 @@ flowchart LR
 
 ---
 
-## 11. Database Design
+## 12. Database Design
 
 Defined across `supabase/migrations/001`–`005`:
 
@@ -231,7 +231,7 @@ Defined across `supabase/migrations/001`–`005`:
 
 ---
 
-## 12. Project Folder Structure
+## 13. Project Folder Structure
 
 ```text
 Zenith-2K26-main/
@@ -273,7 +273,7 @@ Zenith-2K26-main/
 
 ---
 
-## 13. Installation and Setup
+## 14. Installation and Setup
 
 ### Prerequisites
 - **Node.js** `>= 18` and **npm**
@@ -310,11 +310,11 @@ ALERT_TEST_EMAIL=your-test-inbox@example.com
 
 ### Step 2: Apply Supabase SQL Migrations
 In **Supabase Dashboard → SQL Editor → New Query**, run the five migration files in strict order:
-1. [001_complete_pulseiq_schema.sql](supabase/migrations/001_complete_pulseiq_schema.sql)
-2. [002_email_notifications.sql](supabase/migrations/002_email_notifications.sql)
-3. [003_department_email_settings.sql](supabase/migrations/003_department_email_settings.sql)
-4. [004_unified_store_intelligence.sql](supabase/migrations/004_unified_store_intelligence.sql)
-5. [005_shared_store_feedback_rls.sql](supabase/migrations/005_shared_store_feedback_rls.sql)
+1. `supabase/migrations/001_complete_pulseiq_schema.sql`
+2. `supabase/migrations/002_email_notifications.sql`
+3. `supabase/migrations/003_department_email_settings.sql`
+4. `supabase/migrations/004_unified_store_intelligence.sql`
+5. `supabase/migrations/005_shared_store_feedback_rls.sql`
 
 ### Step 3: Install Dependencies & Start Both Servers
 ```bash
@@ -350,7 +350,7 @@ npm run build
 
 ---
 
-## 14. Example Feedback Processing
+## 15. Example Feedback Processing
 
 Consider Store **HYD-024** receiving two independent reports:
 
@@ -364,7 +364,7 @@ Consider Store **HYD-024** receiving two independent reports:
 
 ---
 
-## 15. Handling Unknown Feedback
+## 16. Handling Unknown Feedback
 
 PulseIQ separates non-retail noise from genuine unfamiliar store issues using three prediction outcomes:
 
@@ -375,7 +375,7 @@ PulseIQ separates non-retail noise from genuine unfamiliar store issues using th
 
 ---
 
-## 16. Business Impact
+## 17. Business Impact
 
 - **Faster Cold-Chain & Safety Response:** Policy severity floors + harm signal features elevate food safety, allergen, hygiene, and slip hazards immediately instead of letting low-severity complaint volume bury them.
 - **Zero Lost Cross-Channel Signals:** Correlating customer reviews with internal shift notes confirms real store breakdowns (`2+` independent sources) faster while avoiding duplicate work orders.
@@ -383,7 +383,7 @@ PulseIQ separates non-retail noise from genuine unfamiliar store issues using th
 
 ---
 
-## 17. Current Implementation Status
+## 18. Current Implementation Status
 
 | Area | Current Status | Details |
 |---|---|---|
@@ -400,7 +400,7 @@ PulseIQ separates non-retail noise from genuine unfamiliar store issues using th
 
 ---
 
-## 18. Future Enhancements
+## 19. Future Enhancements
 
 - **Apply Migrations `001`–`005` & Enable Supabase Realtime:** Execute all SQL migrations on the live Supabase project and subscribe to Postgres changes so employees see incoming customer reports instantly without manual refresh.
 - **Multi-Label Issue Splitting:** Split compound feedback sentences reporting multiple distinct breakdowns into separate linked taxonomy tags automatically.
@@ -409,6 +409,6 @@ PulseIQ separates non-retail noise from genuine unfamiliar store issues using th
 
 ---
 
-## 19. Conclusion
+## 20. Conclusion
 
 PulseIQ demonstrates how practical machine learning, clear architectural separation, and store-level unification can turn fragmented retail noise into reliable operational action. By connecting public and in-app customer voices directly with employee floor notes under exact Store IDs—while preserving uncertainty handling, safety escalation rules, and honest persistence—PulseIQ helps retail teams spot critical store problems earlier and resolve them with confidence.
