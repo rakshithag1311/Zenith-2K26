@@ -106,14 +106,17 @@ class InMemoryNotificationStore:
         self.email_notifications[str(feedback_id)] = row
         return dict(row)
 
-    def fetch_records(self, access_token: str, user_id: str):
+    def fetch_records(self, access_token: str, user_id: str, auth_role: str | None = None):
+        is_staff = str(auth_role or "").lower() in {"employee", "manager", "admin"}
         return {
-            "feedback_records": [r for r in self.feedback_records if r["user_id"] == user_id],
+            "feedback_records": list(self.feedback_records)
+            if is_staff
+            else [r for r in self.feedback_records if r["user_id"] == user_id],
             "ml_predictions": list(self.ml_predictions),
             "action_items": list(self.action_items),
-            "email_notifications": [
-                n for n in self.email_notifications.values() if n["user_id"] == user_id
-            ],
+            "email_notifications": list(self.email_notifications.values())
+            if is_staff
+            else [n for n in self.email_notifications.values() if n["user_id"] == user_id],
         }
 
 

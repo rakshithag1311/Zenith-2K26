@@ -240,6 +240,14 @@ def predict_single_with_confidence(
             "is_low_confidence": True,
         }
 
+    # Preserve taxonomy boundary: IT11 explicitly excludes refrigeration/cold-chain (IT10)
+    if best_issue_id == "IT11":
+        from ml.unification import is_cold_chain_equipment_text
+
+        if is_cold_chain_equipment_text(raw_text) or is_cold_chain_equipment_text(norm_text):
+            best_issue_id = "IT10"
+            pred_issue = np.array(["IT10"], dtype=object)
+
     X_sec = add_issue_context_features(X_base, pred_issue, taxonomy_df)
     pred_sev_raw = sev_model.predict(X_sec)
     pred_sev = apply_severity_floor(pred_sev_raw, pred_issue, taxonomy_df)

@@ -49,6 +49,7 @@ from ml.supabase_store import (
     SupabaseRLSBlockedError,
     fetch_department_email_settings_from_supabase,
     fetch_email_notification_by_feedback_id,
+    fetch_stores_catalog,
     fetch_user_profile,
     fetch_user_supabase_records,
     fetch_workspace_settings,
@@ -59,6 +60,19 @@ from ml.supabase_store import (
     upsert_profile,
     upsert_workspace_settings,
     verify_user_jwt,
+)
+from ml.unification import (
+    VALID_DEPARTMENTS,
+    build_store_group_key,
+    canonicalize_issue,
+    classify_feedback_source,
+    compute_combined_priority,
+    infer_region_from_store_id,
+    is_non_issue_code,
+    normalize_region,
+    normalize_store_id,
+    resolve_store_name,
+    strip_customer_pii_metadata,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,6 +127,7 @@ class ActionPatchRequest(BaseModel):
     assigned_department: Optional[str] = None
     assigned_to: Optional[str] = None
     resolution_notes: Optional[str] = None
+    grouped_action_ids: Optional[List[str]] = None
 
 
 class DepartmentEmailsUpdateRequest(BaseModel):
@@ -145,6 +160,14 @@ def _load_taxonomy_lookup() -> Dict[str, Dict[str, str]]:
         }
         for r in tax.itertuples(index=False)
     }
+
+
+@lru_cache(maxsize=1)
+def _load_stores_df() -> pd.DataFrame:
+    path = DATA_DIR / "store_master.csv"
+    if not path.exists():
+        return pd.DataFrame(columns=["store_id", "store_name", "city", "region"])
+    return pd.read_csv(path, dtype=str)
 
 
 def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
@@ -245,12 +268,9 @@ def _parse_iso_dt(value: Any) -> datetime:
         return datetime.now(timezone.utc)
 
 
-def _norm_region(raw: Any) -> str:
-    val = str(raw or "").strip().lower()
-    return val if val in {"south", "west", "north", "east", "central"} else "south"
+def _norm_region(raw: Any, store_id: str = "") -> str:
+    return normalize_region(raw, store_id, _load_stores_df())
 
-
-VALID_DEPARTMENTS = {"Store Operations", "Supply Chain", "Merchandising", "Digital", "HR"}
 
 # In-process fallback cache per (user_id, feedback_id) when email_notifications table is absent in Supabase.
 _EMAIL_NOTIF_LOCK = threading.Lock()
@@ -258,10 +278,7 @@ _IN_MEMORY_EMAIL_NOTIFS: Dict[tuple[str, str], Dict[str, Any]] = {}
 
 
 def _norm_store_id(raw: Any) -> str:
-    val = str(raw or "").strip()
-    if val.upper() in {"UNASSIGNED", "STORE", "NONE", "NULL"}:
-        return ""
-    return val
+    return normalize_store_id(raw)
 
 
 def _norm_dept(raw: Any) -> str:
@@ -314,6 +331,8 @@ def _build_user_records_joined(user_records: Dict[str, List[Dict[str, Any]]]) ->
     fb_rows = user_records["feedback_records"]
     pred_rows = user_records["ml_predictions"]
     act_rows = user_records["action_items"]
+    tax_lookup = _load_taxonomy_lookup()
+    stores_df = _load_stores_df()
 
     fb_by_id = {str(r["id"]): r for r in fb_rows}
     pred_by_fb: Dict[str, Dict[str, Any]] = {}
@@ -335,18 +354,38 @@ def _build_user_records_joined(user_records: Dict[str, List[Dict[str, Any]]]) ->
             if _is_non_issue(issue_type) or raw_dept == "None (not actionable)"
             else _norm_dept(raw_dept)
         )
+        sid = normalize_store_id(fb.get("store_id"))
+        text = str(fb.get("feedback_text") or "")
+        canon_code, canon_label, canon_dept, is_groupable = canonicalize_issue(
+            issue_type, text, dept, tax_lookup
+        )
+        group_key = build_store_group_key(sid, canon_code, is_groupable)
+        src_info = classify_feedback_source(
+            fb.get("submitter_role"), fb.get("source"), fb.get("source_type")
+        )
         joined_feedback.append(
             {
                 "fb": fb,
                 "pred": pred,
                 "dt": _parse_iso_dt(fb.get("created_at")),
-                "region": _norm_region(fb.get("region")),
+                "storeId": sid,
+                "storeName": resolve_store_name(sid, stores_df),
+                "region": normalize_region(fb.get("region"), sid, stores_df),
                 "channel": CHANNEL_TO_UI.get(str(fb.get("source") or ""), "Online Reviews"),
+                "sourceGroup": src_info["sourceGroup"],
+                "sourceLabel": src_info["sourceBadge"],
+                "sourceDetail": src_info["sourceDetail"],
                 "issueType": issue_type,
+                "canonicalCode": canon_code,
+                "canonicalLabel": canon_label,
+                "canonicalDepartment": canon_dept,
+                "isGroupable": is_groupable,
+                "groupKey": group_key,
                 "department": dept,
                 "severity": _norm_sev((pred or {}).get("severity")),
                 "actionable": bool((pred or {}).get("actionable")),
                 "confidence": float((pred or {}).get("confidence") or 0.9),
+                "safeMetadata": strip_customer_pii_metadata(fb.get("metadata")),
             }
         )
 
@@ -361,14 +400,100 @@ def _build_user_records_joined(user_records: Dict[str, List[Dict[str, Any]]]) ->
 
 @app.get("/api/v1/health")
 def health() -> dict:
+    model_files = (
+        "issue_type_model.joblib",
+        "issue_calibrator.joblib",
+        "semantic_model.joblib",
+        "severity_model.joblib",
+        "actionable_model.joblib",
+    )
     return {
         "status": "ok",
-        "modelsReady": all(
-            (MODEL_DIR / f).exists()
-            for f in ("issue_type_model.joblib", "severity_model.joblib", "actionable_model.joblib")
-        ),
+        "modelsReady": all((MODEL_DIR / f).exists() for f in model_files),
+        "modelsLoadedCount": sum(1 for f in model_files if (MODEL_DIR / f).exists()),
         "authIsolation": "enabled",
     }
+
+
+def _aggregate_issue_groups_for_window(
+    rows: List[dict],
+    tax_lookup: Dict[str, Dict[str, str]],
+    now_dt: datetime,
+) -> List[Dict[str, Any]]:
+    """Collapse duplicate/corroborated reports for the same store+issue into unique problem groups."""
+    buckets: Dict[str, List[dict]] = defaultdict(list)
+    for r in rows:
+        if _is_non_issue(r["issueType"]) or r["issueType"].upper().startswith("MANUAL:"):
+            continue
+        key = r.get("groupKey") or f"SINGLE::{r['fb']['id']}"
+        buckets[key].append(r)
+
+    groups: List[Dict[str, Any]] = []
+    for key, grp in buckets.items():
+        canon_code = grp[0]["canonicalCode"]
+        prio = compute_combined_priority(grp, canonical_code=canon_code, taxonomy_lookup=tax_lookup, now_dt=now_dt)
+        dept = grp[0]["canonicalDepartment"] if grp[0].get("isGroupable") else grp[0]["department"]
+        groups.append(
+            {
+                "key": key,
+                "rows": grp,
+                "department": dept,
+                "effectiveSeverity": prio["effectiveSeverity"],
+                "combinedPriority": prio["combinedPriority"],
+                "combinedPriorityScore": prio["combinedPriorityScore"],
+                "actionable": any(r["actionable"] for r in grp),
+                "isGrouped": bool(grp[0].get("groupKey")) and len(grp) >= 2,
+            }
+        )
+    return groups
+
+
+@app.get("/api/v1/stores")
+def get_canonical_stores(authorization: Optional[str] = Header(default=None)) -> dict:
+    """Return authoritative store list from Supabase `public.stores` merged with store_master.csv."""
+    token = _extract_bearer_token(authorization)
+    supa_rows = fetch_stores_catalog(token)
+    by_id: Dict[str, Dict[str, Any]] = {}
+
+    stores_df = _load_stores_df()
+    for row in stores_df.itertuples(index=False):
+        sid = normalize_store_id(getattr(row, "store_id", ""))
+        if not sid:
+            continue
+        by_id[sid] = {
+            "store_id": sid,
+            "store_name": str(getattr(row, "store_name", "") or f"Store {sid}"),
+            "city": str(getattr(row, "city", "") or ""),
+            "region": str(getattr(row, "region", "") or "South"),
+            "is_active": True,
+        }
+
+    for default_store in (
+        {"store_id": "HYD-024", "store_name": "Hyderabad Store", "city": "Hyderabad", "region": "South", "is_active": True},
+        {"store_id": "ST-BLR-01", "store_name": "Indiranagar Store", "city": "Bengaluru", "region": "South", "is_active": True},
+        {"store_id": "ST-HYD-01", "store_name": "Banjara Hills Store", "city": "Hyderabad", "region": "South", "is_active": True},
+        {"store_id": "ST-CHN-01", "store_name": "T. Nagar Store", "city": "Chennai", "region": "South", "is_active": True},
+        {"store_id": "ST-MUM-02", "store_name": "Bandra Store", "city": "Mumbai", "region": "West", "is_active": True},
+        {"store_id": "ST-PUN-03", "store_name": "Kothrud Store", "city": "Pune", "region": "West", "is_active": True},
+        {"store_id": "ST-DEL-01", "store_name": "Connaught Place Store", "city": "New Delhi", "region": "North", "is_active": True},
+    ):
+        if default_store["store_id"] not in by_id:
+            by_id[default_store["store_id"]] = default_store
+
+    for rec in supa_rows:
+        sid = normalize_store_id(rec.get("store_id"))
+        if not sid or rec.get("is_active") is False:
+            continue
+        by_id[sid] = {
+            "store_id": sid,
+            "store_name": str(rec.get("store_name") or by_id.get(sid, {}).get("store_name") or f"Store {sid}"),
+            "city": str(rec.get("city") or by_id.get(sid, {}).get("city") or ""),
+            "region": str(rec.get("region") or by_id.get(sid, {}).get("region") or "South"),
+            "is_active": True,
+        }
+
+    stores = sorted(by_id.values(), key=lambda s: (0 if s["store_id"] == "HYD-024" else 1, s["store_id"]))
+    return {"stores": stores, "source": "supabase_and_master" if supa_rows else "store_master"}
 
 
 @app.get("/api/v1/overview")
@@ -377,14 +502,16 @@ def get_user_overview(
     dateRange: str = "7d",
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
-    """Return overview KPIs and charts strictly for the authenticated user."""
+    """Return unified store-level overview KPIs and charts permitted for the authenticated user."""
     token, user = _require_authenticated_user(authorization)
+    auth_role, _ = _resolve_authenticated_role(user, token)
     try:
-        raw_records = fetch_user_supabase_records(token, user["id"])
+        raw_records = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     joined_fb, joined_act = _build_user_records_joined(raw_records)
+    tax_lookup = _load_taxonomy_lookup()
     reg_filter = region.lower()
 
     days = DATE_RANGE_DAYS.get(dateRange, 7)
@@ -403,34 +530,37 @@ def get_user_overview(
         if prev_cutoff <= r["dt"] < cutoff and (reg_filter == "all" or r["region"] == reg_filter)
     ]
 
-    cur_issues = [r for r in cur if not _is_non_issue(r["issueType"])]
-    prev_issues = [r for r in prev if not _is_non_issue(r["issueType"])]
+    cur_issues = [r for r in cur if not _is_non_issue(r["issueType"]) and not r["issueType"].upper().startswith("MANUAL:")]
+    cur_groups = _aggregate_issue_groups_for_window(cur, tax_lookup, now)
+    prev_groups = _aggregate_issue_groups_for_window(prev, tax_lookup, now)
 
     total_fb = len(cur)
     prev_fb = len(prev)
-    issues_cnt = len(cur_issues)
-    prev_issues_cnt = len(prev_issues)
+    issues_cnt = len(cur_groups)
+    prev_issues_cnt = len(prev_groups)
 
-    high_cnt = sum(1 for r in cur_issues if r["severity"] in {"High", "Critical"})
-    prev_high_cnt = sum(1 for r in prev_issues if r["severity"] in {"High", "Critical"})
+    high_cnt = sum(1 for g in cur_groups if g["effectiveSeverity"] in {"High", "Critical"})
+    prev_high_cnt = sum(1 for g in prev_groups if g["effectiveSeverity"] in {"High", "Critical"})
 
     act_pct = round((sum(1 for r in cur if r["actionable"]) / total_fb) * 100.0, 1) if total_fb else 0.0
     prev_act_pct = round((sum(1 for r in prev if r["actionable"]) / prev_fb) * 100.0, 1) if prev_fb else 0.0
 
-    # Store+issue spikes within this user's own submissions (>= 2 reports)
-    store_issue_counts = Counter(
-        (str(r["fb"].get("store_id") or ""), r["issueType"])
-        for r in cur_issues
-        if r["fb"].get("store_id")
-    )
-    emerging_cnt = sum(1 for _, c in store_issue_counts.items() if c >= 2)
+    # Store+issue spikes across unified customer + employee reports (>= 2 reports for same store+issue)
+    emerging_cnt = sum(1 for g in cur_groups if g["isGrouped"])
 
-    open_actions = [
-        a
-        for a in joined_act
-        if str(a["act"].get("status") or "") not in {"Resolved", "Rejected"}
-        and (reg_filter == "all" or _norm_region((a["fb"] or {}).get("region")) == reg_filter)
-    ]
+    # Consolidate open action items by store_group_key so duplicate tasks aren't double-counted
+    joined_by_fb_id = {str(r["fb"]["id"]): r for r in joined_fb}
+    open_action_keys = set()
+    for a in joined_act:
+        if str(a["act"].get("status") or "") in {"Resolved", "Rejected"}:
+            continue
+        fb_obj = a.get("fb") or {}
+        fb_joined = joined_by_fb_id.get(str(fb_obj.get("id") or ""))
+        eff_region = fb_joined["region"] if fb_joined else _norm_region(fb_obj.get("region"), str(fb_obj.get("store_id") or ""))
+        if reg_filter != "all" and eff_region != reg_filter:
+            continue
+        gkey = (fb_joined or {}).get("groupKey") or str(a["act"].get("store_group_key") or "") or f"ACT::{a['act']['id']}"
+        open_action_keys.add(gkey)
 
     ch_order = ["Online Reviews", "App Ratings", "Staff WhatsApp Notes", "Call Centre"]
     channels = []
@@ -450,14 +580,14 @@ def get_user_overview(
     dept_order = ["Store Operations", "Supply Chain", "Digital", "Merchandising", "HR"]
     departments = []
     for dept in dept_order:
-        sub = [r for r in cur_issues if r["department"] == dept]
-        cnt = len(sub)
+        sub_groups = [g for g in cur_groups if g["department"] == dept]
+        cnt = len(sub_groups)
         departments.append(
             {
                 "department": dept,
                 "issues": cnt,
-                "highSeverity": sum(1 for r in sub if r["severity"] in {"High", "Critical"}),
-                "actionablePct": round((sum(1 for r in sub if r["actionable"]) / cnt) * 100.0) if cnt else 0,
+                "highSeverity": sum(1 for g in sub_groups if g["effectiveSeverity"] in {"High", "Critical"}),
+                "actionablePct": round((sum(1 for g in sub_groups if g["actionable"]) / cnt) * 100.0) if cnt else 0,
                 "avgResolutionHrs": 0,
             }
         )
@@ -465,8 +595,8 @@ def get_user_overview(
     sev_order = ["Critical", "High", "Medium", "Low"]
     severity_breakdown = []
     for sev in sev_order:
-        cnt = sum(1 for r in cur_issues if r["severity"] == sev)
-        prev_cnt = sum(1 for r in prev_issues if r["severity"] == sev)
+        cnt = sum(1 for g in cur_groups if g["effectiveSeverity"] == sev)
+        prev_cnt = sum(1 for g in prev_groups if g["effectiveSeverity"] == sev)
         wow = round(((cnt - prev_cnt) / max(prev_cnt, 1)) * 100.0, 1) if prev_cnt else 0.0
         severity_breakdown.append(
             {
@@ -478,25 +608,25 @@ def get_user_overview(
             }
         )
 
-    # Weekly trend across user's last 4 weeks
+    # Weekly trend across user's last 4 weeks (grouped unique store issues)
     weekly_trend = []
     for w_back in range(3, -1, -1):
         w_end = now - timedelta(days=w_back * 7)
         w_start = w_end - timedelta(days=7)
-        w_iss = [
+        w_rows = [
             r
             for r in joined_fb
-            if w_start <= r["dt"] < w_end
-            and not _is_non_issue(r["issueType"])
-            and (reg_filter == "all" or r["region"] == reg_filter)
+            if w_start <= r["dt"] < w_end and (reg_filter == "all" or r["region"] == reg_filter)
         ]
+        w_groups = _aggregate_issue_groups_for_window(w_rows, tax_lookup, now)
+        w_cnt = len(w_groups)
         weekly_trend.append(
             {
                 "week": "Current Week" if w_back == 0 else f"-{w_back}w",
-                "issues": len(w_iss),
-                "highSeverity": sum(1 for r in w_iss if r["severity"] in {"High", "Critical"}),
-                "sentiment": 70 if len(w_iss) == 0 else max(30, 80 - len(w_iss) * 4),
-                "forecast": len(w_iss) if w_back == 0 else None,
+                "issues": w_cnt,
+                "highSeverity": sum(1 for g in w_groups if g["effectiveSeverity"] in {"High", "Critical"}),
+                "sentiment": 70 if w_cnt == 0 else max(30, 80 - w_cnt * 4),
+                "forecast": w_cnt if w_back == 0 else None,
             }
         )
 
@@ -510,6 +640,9 @@ def get_user_overview(
         "isNewUser": len(joined_fb) == 0,
         "totalFeedback": total_fb,
         "totalFeedbackDeltaPct": _pct_delta(total_fb, prev_fb),
+        "customerFeedbackCount": sum(1 for r in cur if r["sourceGroup"] == "customer"),
+        "employeeFeedbackCount": sum(1 for r in cur if r["sourceGroup"] == "employee"),
+        "rawIssueReports": len(cur_issues),
         "issuesDetected": issues_cnt,
         "issuesDetectedDeltaPct": _pct_delta(issues_cnt, prev_issues_cnt),
         "highSeverityIssues": high_cnt,
@@ -518,7 +651,7 @@ def get_user_overview(
         "actionableDeltaPts": round(act_pct - prev_act_pct, 1),
         "emergingIssues": emerging_cnt,
         "emergingDeltaCount": emerging_cnt,
-        "escalationsThisWeek": len(open_actions),
+        "escalationsThisWeek": len(open_action_keys),
         "escalationsDeltaPct": 0.0,
         "channels": channels,
         "departments": departments,
@@ -529,10 +662,11 @@ def get_user_overview(
 
 @app.get("/api/v1/dashboard")
 def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> dict:
-    """Return user-isolated feedback, predictions, categories, rising problems, and actions."""
+    """Return store-level feedback, predictions, categories, rising problems, and actions."""
     token, user = _require_authenticated_user(authorization)
+    auth_role, _ = _resolve_authenticated_role(user, token)
     try:
-        raw_records = fetch_user_supabase_records(token, user["id"])
+        raw_records = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -628,21 +762,231 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
             "sentAt": notif.get("sent_at"),
         }
 
+    now_dt = datetime.now(timezone.utc)
+    joined_by_fb_id = {str(r["fb"]["id"]): r for r in joined_fb}
+
+    # Pre-compute store-level groups (strictly per store_id + canonical issue) & combined priorities
+    group_rows_map: Dict[str, List[dict]] = defaultdict(list)
+    for r in joined_fb:
+        if r.get("groupKey"):
+            group_rows_map[r["groupKey"]].append(r)
+
+    group_priority_map: Dict[str, Dict[str, Any]] = {}
+    for gkey, rows in group_rows_map.items():
+        group_priority_map[gkey] = compute_combined_priority(
+            rows,
+            canonical_code=rows[0]["canonicalCode"],
+            taxonomy_lookup=tax_lookup,
+            now_dt=now_dt,
+        )
+
+    def _build_supporting_item(r_row: dict) -> Dict[str, Any]:
+        fb_obj = r_row["fb"]
+        fb_id_str = str(fb_obj["id"])
+        conf_raw = float(r_row["confidence"])
+        conf_pct_val = round(conf_raw * 100) if conf_raw <= 1.0 else round(conf_raw)
+        return {
+            "id": fb_id_str,
+            "sourceGroup": r_row["sourceGroup"],
+            "sourceLabel": r_row["sourceLabel"],
+            "sourceDetail": r_row["sourceDetail"],
+            "channel": r_row["channel"],
+            "originalText": str(fb_obj.get("feedback_text") or ""),
+            "timestamp": str(fb_obj.get("created_at") or "").replace("T", " ")[:16],
+            "date": str(fb_obj.get("created_at") or "")[:10],
+            "severity": r_row["severity"],
+            "confidence": conf_pct_val,
+            "issueCategory": r_row["issueType"],
+            "emailNotification": _format_notif_summary(
+                notif_by_fb.get(fb_id_str),
+                feedback_id=fb_id_str,
+                issue_type=r_row["issueType"],
+                severity=r_row["severity"],
+                department=r_row["department"],
+            ),
+        }
+
+    # Consolidate action items by store_group_key (avoiding duplicate action tasks for the same store problem)
     action_by_fb: Dict[str, Dict[str, Any]] = {}
+    action_by_group: Dict[str, Dict[str, Any]] = {}
+    consolidated_buckets: Dict[str, List[dict]] = defaultdict(list)
+
     for item in joined_act:
+        act = item["act"]
         fb_obj = item.get("fb")
+        fb_joined = joined_by_fb_id.get(str(fb_obj["id"])) if fb_obj and fb_obj.get("id") is not None else None
         if fb_obj and fb_obj.get("id") is not None:
             fb_key = str(fb_obj["id"])
             if fb_key not in action_by_fb:
-                action_by_fb[fb_key] = item["act"]
+                action_by_fb[fb_key] = act
+        is_manual_item = "[manual task]" in str(act.get("action_description") or "").lower() or str(
+            (item.get("pred") or {}).get("issue_type") or ""
+        ).upper().startswith("MANUAL:")
+        gkey = (fb_joined or {}).get("groupKey") or str(act.get("store_group_key") or "").strip() or None
+        is_open = str(act.get("status") or "Pending").lower() not in {"resolved", "rejected"}
+        if gkey and not is_manual_item:
+            bucket_key = f"{gkey}::{'open' if is_open else 'closed'}"
+            if gkey not in action_by_group or is_open:
+                action_by_group[gkey] = act
+        else:
+            bucket_key = f"ACT::{act['id']}"
+        consolidated_buckets[bucket_key].append({"item": item, "fb_joined": fb_joined, "gkey": gkey, "is_manual": is_manual_item})
 
-    # 1. Feedback entries strictly belonging to this user
+    # 2. Unified Action items (one task per grouped store problem)
+    action_items = []
+    for bucket_entries in consolidated_buckets.values():
+        primary_entry = bucket_entries[0]
+        act = primary_entry["item"]["act"]
+        pred = primary_entry["item"]["pred"] or {}
+        fb = primary_entry["item"]["fb"] or {}
+        fb_joined = primary_entry["fb_joined"]
+        gkey = primary_entry["gkey"]
+        is_manual = primary_entry["is_manual"]
+
+        raw_act_dept = str(act.get("assigned_department") or pred.get("department") or "").strip()
+        dept = _norm_dept(raw_act_dept)
+        assigned_owner, clean_desc, res_notes = _resolve_action_assignment(act, dept)
+        grouped_action_ids = [str(e["item"]["act"]["id"]) for e in bucket_entries if e["item"]["act"].get("id") is not None]
+
+        if gkey and gkey in group_rows_map and not is_manual:
+            supp_rows = sorted(group_rows_map[gkey], key=lambda r: r["dt"], reverse=True)
+            prio = group_priority_map[gkey]
+            sev = prio["effectiveSeverity"]
+            issue_title = supp_rows[0]["canonicalLabel"]
+            if dept in VALID_DEPARTMENTS and supp_rows[0]["canonicalDepartment"] in VALID_DEPARTMENTS:
+                dept = supp_rows[0]["canonicalDepartment"]
+            sid = supp_rows[0]["storeId"]
+            store_name = supp_rows[0]["storeName"]
+            region_val = supp_rows[0]["region"]
+            supporting_feedback = [_build_supporting_item(sr) for sr in supp_rows]
+            latest_dt_str = supp_rows[0]["dt"].isoformat().replace("T", " ")[:16]
+            created_dt_str = str(act.get("created_at") or "").replace("T", " ")[:16]
+            updated_dt_str = max(
+                [str(e["item"]["act"].get("updated_at") or e["item"]["act"].get("created_at") or "").replace("T", " ")[:16] for e in bucket_entries]
+                + [latest_dt_str]
+            )
+            conf_pct = round(max(float(sr["confidence"]) * 100 if sr["confidence"] <= 1.0 else sr["confidence"] for sr in supp_rows))
+            desc_text = str(supp_rows[0]["fb"].get("feedback_text") or clean_desc)
+            evidence_summary = [
+                f"[{sf['sourceLabel']} · {sf['sourceDetail']}] {sf['originalText'][:180]}"
+                for sf in supporting_feedback
+            ]
+            # Pick representative email notification (prefer sent or failed needing action)
+            notifs = [sf["emailNotification"] for sf in supporting_feedback if sf.get("emailNotification")]
+            rep_notif = next((n for n in notifs if n["status"] != "sent"), notifs[0] if notifs else None)
+            rep_fb_id = rep_notif["feedbackId"] if rep_notif else (str(fb.get("id")) if fb.get("id") is not None else None)
+        else:
+            sev = _norm_sev(pred.get("severity"))
+            sid = _norm_store_id(fb.get("store_id"))
+            store_name = fb_joined["storeName"] if fb_joined else resolve_store_name(sid, _load_stores_df())
+            region_val = fb_joined["region"] if fb_joined else _norm_region(fb.get("region"), sid)
+            conf_raw = float(pred.get("confidence") or 0.9)
+            conf_pct = round(conf_raw * 100) if conf_raw <= 1.0 else round(conf_raw)
+            issue_title = str(pred.get("issue_type") or "Store Feedback Task").replace("MANUAL: ", "")
+            desc_text = str(fb.get("feedback_text") or clean_desc).replace("[Manual Task] ", "").strip()
+            if fb_joined:
+                prio = compute_combined_priority(
+                    [fb_joined], canonical_code=fb_joined["canonicalCode"], taxonomy_lookup=tax_lookup, now_dt=now_dt
+                )
+                supporting_feedback = [_build_supporting_item(fb_joined)]
+                evidence_summary = [f"[{supporting_feedback[0]['sourceLabel']} · {supporting_feedback[0]['sourceDetail']}] {desc_text[:180]}"]
+            else:
+                prio = {
+                    "combinedPriority": sev,
+                    "combinedPriorityScore": float({"Critical": 88, "High": 72, "Medium": 45, "Low": 20}.get(sev, 20)),
+                    "effectiveSeverity": sev,
+                    "customerReportCount": 0,
+                    "employeeReportCount": 1 if is_manual else 0,
+                    "totalReportCount": 1,
+                    "impactScope": "Store Operations",
+                    "policyFlag": None,
+                    "latestReportedAt": str(act.get("created_at") or ""),
+                    "priorityRationale": f"{sev} severity",
+                }
+                supporting_feedback = []
+                evidence_summary = [desc_text]
+            created_dt_str = str(act.get("created_at") or "").replace("T", " ")[:16]
+            updated_dt_str = str(act.get("updated_at") or act.get("created_at") or "").replace("T", " ")[:16]
+            latest_dt_str = str(fb.get("created_at") or act.get("created_at") or "").replace("T", " ")[:16]
+            rep_fb_id = str(fb.get("id")) if fb.get("id") is not None else None
+            rep_notif = (
+                _format_notif_summary(
+                    notif_by_fb.get(rep_fb_id),
+                    feedback_id=rep_fb_id,
+                    issue_type=str(pred.get("issue_type") or ""),
+                    severity=sev,
+                    department=dept,
+                )
+                if rep_fb_id is not None
+                else None
+            )
+
+        action_items.append(
+            {
+                "id": str(act["id"]),
+                "groupedActionIds": grouped_action_ids,
+                "storeGroupKey": gkey,
+                "issueTitle": issue_title,
+                "description": desc_text,
+                "storeId": sid,
+                "storeName": store_name,
+                "storeIdentificationRequired": not bool(sid),
+                "region": region_val,
+                "severity": sev,
+                "combinedPriority": prio["combinedPriority"],
+                "combinedPriorityScore": prio["combinedPriorityScore"],
+                "priorityRationale": prio["priorityRationale"],
+                "impactScope": prio["impactScope"],
+                "department": dept,
+                "assignedOwner": assigned_owner,
+                "escalationStatus": (
+                    "Verification Hold"
+                    if dept == "Needs Manual Review"
+                    else "Mandatory Escalation"
+                    if sev in {"Critical", "High"}
+                    else "Standard Queue"
+                ),
+                "status": str(act.get("status") or "Pending"),
+                "createdAt": created_dt_str,
+                "updatedAt": updated_dt_str,
+                "latestReportedAt": latest_dt_str,
+                "confidence": conf_pct,
+                "verified": dept != "Needs Manual Review",
+                "policyFlag": prio.get("policyFlag"),
+                "mergedIncidentId": (
+                    f"GRP-{sid}-{supp_rows[0]['canonicalCode']}"
+                    if (gkey and gkey in group_rows_map and len(group_rows_map[gkey]) >= 2 and not is_manual)
+                    else None
+                ),
+                "customerReportCount": prio["customerReportCount"],
+                "employeeReportCount": prio["employeeReportCount"],
+                "evidenceCount": len(supporting_feedback) if supporting_feedback else 1,
+                "evidenceSummary": evidence_summary,
+                "supportingFeedback": supporting_feedback,
+                "recommendedAction": clean_desc,
+                "resolutionNotes": res_notes or None,
+                "isManual": is_manual,
+                "feedbackId": rep_fb_id,
+                "emailNotification": rep_notif,
+            }
+        )
+
+    action_items.sort(
+        key=lambda a: (
+            0 if str(a["status"]).lower() not in {"resolved", "rejected"} else 1,
+            -float(a.get("combinedPriorityScore") or 0.0),
+            str(a.get("latestReportedAt") or ""),
+        ),
+    )
+
+    # 1. Unified Feedback entries strictly belonging to this user (both Customer + Employee)
     feedback_entries = []
     for r in joined_fb:
         fb = r["fb"]
         conf_pct = round(r["confidence"] * 100) if r["confidence"] <= 1.0 else round(r["confidence"])
-        sid = _norm_store_id(fb.get("store_id"))
-        linked_act = action_by_fb.get(str(fb["id"]))
+        sid = r["storeId"]
+        gkey = r.get("groupKey")
+        linked_act = action_by_fb.get(str(fb["id"])) or (action_by_group.get(gkey) if gkey else None)
         act_dept_raw = (linked_act or {}).get("assigned_department") or r["department"]
         effective_dept = (
             "Needs Manual Review"
@@ -665,6 +1009,17 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
             else "Manual Review"
             if effective_dept == "Needs Manual Review"
             else "Not Actionable"
+        )
+        if gkey and gkey in group_priority_map:
+            prio_info = group_priority_map[gkey]
+        else:
+            prio_info = compute_combined_priority(
+                [r], canonical_code=r["canonicalCode"], taxonomy_lookup=tax_lookup, now_dt=now_dt
+            )
+        merged_id = (
+            f"GRP-{sid}-{r['canonicalCode']}"
+            if (gkey and gkey in group_rows_map and len(group_rows_map[gkey]) >= 2)
+            else None
         )
         feedback_entries.append(
             {
@@ -692,13 +1047,20 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
                         else fb.get("source") or "online_review"
                     )
                 ),
+                "sourceGroup": r["sourceGroup"],
+                "sourceLabel": r["sourceLabel"],
+                "sourceDetail": r["sourceDetail"],
                 "storeId": sid,
-                "storeName": f"Store {sid}" if sid else "Store Unspecified",
+                "storeName": r["storeName"],
+                "storeIdentificationRequired": not bool(sid),
                 "region": r["region"],
                 "language": "Auto-Detected",
                 "originalText": str(fb.get("feedback_text") or ""),
                 "normalizedText": str(fb.get("feedback_text") or ""),
                 "issueCategory": r["issueType"],
+                "canonicalIssueId": r["canonicalCode"],
+                "storeGroupKey": gkey,
+                "mergedIncidentId": merged_id,
                 "department": effective_dept,
                 "assignedDepartment": effective_dept if effective_dept in VALID_DEPARTMENTS else None,
                 "assignedOwner": assigned_owner,
@@ -706,11 +1068,17 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
                 "actionId": act_id,
                 "actionStatus": act_status,
                 "severity": r["severity"],
+                "combinedPriority": prio_info["combinedPriority"],
+                "combinedPriorityScore": prio_info["combinedPriorityScore"],
+                "priorityRationale": prio_info["priorityRationale"],
+                "groupCustomerCount": prio_info["customerReportCount"],
+                "groupEmployeeCount": prio_info["employeeReportCount"],
+                "groupTotalCount": prio_info["totalReportCount"],
                 "actionable": r["actionable"],
                 "verified": effective_dept != "Needs Manual Review",
                 "confidence": conf_pct,
                 "sentimentScore": -0.5 if r["actionable"] else 0.2,
-                "policyFlag": None,
+                "policyFlag": prio_info.get("policyFlag"),
                 "emailNotification": _format_notif_summary(
                     notif_by_fb.get(str(fb["id"])),
                     feedback_id=str(fb["id"]),
@@ -721,171 +1089,179 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
             }
         )
 
-    # 2. Action items strictly belonging to this user
-    action_items = []
-    for item in joined_act:
-        act = item["act"]
-        pred = item["pred"] or {}
-        fb = item["fb"] or {}
-        sev = _norm_sev(pred.get("severity"))
-        raw_act_dept = str(act.get("assigned_department") or pred.get("department") or "").strip()
-        dept = _norm_dept(raw_act_dept)
-        conf_raw = float(pred.get("confidence") or 0.9)
-        conf_pct = round(conf_raw * 100) if conf_raw <= 1.0 else round(conf_raw)
-        sid = _norm_store_id(fb.get("store_id"))
-        assigned_owner, clean_desc, res_notes = _resolve_action_assignment(act, dept)
-        action_items.append(
-            {
-                "id": str(act["id"]),
-                "issueTitle": str(pred.get("issue_type") or "Customer Feedback Task"),
-                "description": str(fb.get("feedback_text") or clean_desc),
-                "storeId": sid,
-                "storeName": f"Store {sid}" if sid else "Store Unspecified",
-                "region": _norm_region(fb.get("region")),
-                "severity": sev,
-                "department": dept,
-                "assignedOwner": assigned_owner,
-                "escalationStatus": (
-                    "Verification Hold"
-                    if dept == "Needs Manual Review"
-                    else "Mandatory Escalation"
-                    if sev in {"Critical", "High"}
-                    else "Standard Queue"
-                ),
-                "status": str(act.get("status") or "Pending"),
-                "createdAt": str(act.get("created_at") or "").replace("T", " ")[:16],
-                "updatedAt": str(act.get("updated_at") or act.get("created_at") or "").replace("T", " ")[:16],
-                "confidence": conf_pct,
-                "verified": dept != "Needs Manual Review",
-                "policyFlag": None,
-                "evidenceCount": 1,
-                "evidenceSummary": [str(fb.get("feedback_text") or clean_desc)],
-                "recommendedAction": clean_desc,
-                "resolutionNotes": res_notes or None,
-                "feedbackId": str(fb.get("id")) if fb.get("id") is not None else None,
-                "emailNotification": (
-                    _format_notif_summary(
-                        notif_by_fb.get(str(fb.get("id"))),
-                        feedback_id=str(fb.get("id")),
-                        issue_type=str(pred.get("issue_type") or ""),
-                        severity=sev,
-                        department=dept,
-                    )
-                    if fb.get("id") is not None
-                    else None
-                ),
-            }
-        )
-
-    # 3. Problem categories aggregated strictly from this user's records
+    # 3. Problem categories aggregated strictly from this user's records (Customer + Employee)
+    cur_start_dt = now_dt - timedelta(days=7)
+    prev_start_dt = now_dt - timedelta(days=14)
     by_issue: Dict[str, List[dict]] = defaultdict(list)
     for r in joined_fb:
-        if not _is_non_issue(r["issueType"]):
-            by_issue[r["issueType"]].append(r)
+        if not _is_non_issue(r["issueType"]) and not r["issueType"].upper().startswith("MANUAL:") and not r["issueType"].upper().startswith("UNCERTAIN"):
+            by_issue[r["canonicalCode"]].append(r)
 
     issue_categories = []
-    for issue_label, rows in by_issue.items():
-        issue_code = issue_label.split(":", 1)[0].strip()
+    for issue_code, rows in by_issue.items():
         tax_info = tax_lookup.get(issue_code, {})
-        max_sev = max((r["severity"] for r in rows), key=lambda s: SEVERITY_RANK.get(s.lower(), 0))
-        stores_set = sorted({str(r["fb"].get("store_id")) for r in rows if r["fb"].get("store_id")})
+        issue_label = rows[0]["canonicalLabel"]
+        prio = compute_combined_priority(rows, canonical_code=issue_code, taxonomy_lookup=tax_lookup, now_dt=now_dt)
+        stores_set = sorted({r["storeId"] for r in rows if r["storeId"]})
+        unique_store_incidents = len({r["groupKey"] or f"SINGLE::{r['fb']['id']}" for r in rows})
         act_pct = round((sum(1 for r in rows if r["actionable"]) / len(rows)) * 100.0)
+        cur_cnt = sum(1 for r in rows if r["dt"] >= cur_start_dt)
+        prev_cnt = sum(1 for r in rows if prev_start_dt <= r["dt"] < cur_start_dt)
+        trend_pct = round(((cur_cnt - prev_cnt) / prev_cnt) * 100.0, 1) if prev_cnt > 0 else 0.0
+        sparkline = [
+            sum(
+                1
+                for r in rows
+                if (now_dt - timedelta(days=(w_back + 1) * 7)) <= r["dt"] < (now_dt - timedelta(days=w_back * 7))
+            )
+            for w_back in range(3, -1, -1)
+        ]
         issue_categories.append(
             {
                 "id": issue_code,
                 "name": tax_info.get("name", issue_label),
                 "department": tax_info.get("owner", rows[0]["department"]),
                 "reports": len(rows),
-                "previousReports": 0,
-                "affectedStores": len(stores_set) or 1,
-                "severity": max_sev,
+                "customerReports": prio["customerReportCount"],
+                "employeeReports": prio["employeeReportCount"],
+                "uniqueStoreIncidents": unique_store_incidents,
+                "previousReports": prev_cnt,
+                "affectedStores": len(stores_set),
+                "severity": prio["effectiveSeverity"],
+                "combinedPriority": prio["combinedPriority"],
                 "actionabilityPct": act_pct,
-                "weeklyTrendPct": 0.0,
-                "sparkline": [0, 0, 0, len(rows)],
+                "weeklyTrendPct": trend_pct,
+                "sparkline": sparkline,
                 "description": tax_info.get("description", issue_label),
                 "sampleStoreIds": stores_set[:5],
                 "evidenceQuotes": [
                     {
-                        "storeId": _norm_store_id(r["fb"].get("store_id")) or "Store Unspecified",
+                        "storeId": r["storeId"] or "Store Unspecified",
                         "channel": r["channel"],
+                        "sourceLabel": r["sourceLabel"],
                         "quote": str(r["fb"].get("feedback_text") or "")[:200],
                         "date": str(r["fb"].get("created_at") or "")[:10],
                     }
-                    for r in rows[:3]
+                    for r in rows[:4]
                 ],
                 "policyMandatoryHigh": tax_info.get("floor") == "high",
             }
         )
     issue_categories.sort(key=lambda c: c["reports"], reverse=True)
 
-    # 4. Rising problems detected strictly within this user's submissions (>=2 reports for same store+issue)
-    by_store_issue: Dict[tuple[str, str], List[dict]] = defaultdict(list)
-    for r in joined_fb:
-        sid = str(r["fb"].get("store_id") or "").strip()
-        if sid and not _is_non_issue(r["issueType"]):
-            by_store_issue[(sid, r["issueType"])].append(r)
-
+    # 4. Rising problems detected across unified customer + employee reports per store
     emerging_alerts = []
     idx = 1
-    for (sid, issue_label), rows in by_store_issue.items():
-        if len(rows) < 2:
+    for gkey, rows in group_rows_map.items():
+        sid = rows[0]["storeId"]
+        canon_label = rows[0]["canonicalLabel"]
+        canon_code = rows[0]["canonicalCode"]
+        cur_rows = [r for r in rows if r["dt"] >= cur_start_dt]
+        prev_rows = [r for r in rows if prev_start_dt <= r["dt"] < cur_start_dt]
+        cur_cnt = len(cur_rows)
+        prev_cnt = len(prev_rows)
+        has_hist = prev_cnt > 0
+        inc_pct = round(((cur_cnt - prev_cnt) / prev_cnt) * 100) if has_hist else 0
+
+        if cur_cnt < 2 or (has_hist and inc_pct <= 0):
             continue
-        max_sev = max((r["severity"] for r in rows), key=lambda s: SEVERITY_RANK.get(s.lower(), 0))
+
+        prio = group_priority_map[gkey]
+        max_sev = prio["effectiveSeverity"]
         reg = rows[0]["region"]
-        dept = rows[0]["department"]
+        dept = rows[0]["canonicalDepartment"] if rows[0]["canonicalDepartment"] in VALID_DEPARTMENTS else rows[0]["department"]
+        daily_series = []
+        for d_back in range(6, -1, -1):
+            d_end = now_dt - timedelta(days=d_back)
+            d_start = d_end - timedelta(days=1)
+            day_cnt = sum(1 for r in rows if d_start <= r["dt"] < d_end)
+            daily_series.append(
+                {
+                    "day": d_start.strftime("%b %d"),
+                    "reports": day_cnt,
+                    "baseline": round(prev_cnt / 7.0, 2) if has_hist else 0.0,
+                }
+            )
+
         emerging_alerts.append(
             {
                 "id": f"USR-EMG-{idx:03d}",
                 "storeId": sid,
-                "storeName": f"Store {sid}",
+                "storeName": rows[0]["storeName"],
                 "city": reg.capitalize(),
                 "region": reg,
-                "issueName": issue_label,
-                "previousWeekCount": 0,
-                "currentWeekCount": len(rows),
-                "increasePct": len(rows) * 100,
+                "issueName": canon_label,
+                "previousWeekCount": prev_cnt,
+                "currentWeekCount": cur_cnt,
+                "increasePct": inc_pct,
                 "severity": max_sev,
+                "combinedPriority": prio["combinedPriority"],
+                "combinedPriorityScore": prio["combinedPriorityScore"],
+                "customerReportCount": prio["customerReportCount"],
+                "employeeReportCount": prio["employeeReportCount"],
                 "status": "Escalated" if max_sev in {"High", "Critical"} else "Emerging",
-                "anomalyScore": min(98, 65 + len(rows) * 10),
+                "anomalyScore": round(prio["combinedPriorityScore"]),
                 "firstDetectedDate": str(rows[-1]["fb"].get("created_at") or "")[:10],
-                "estimatedRisk": "Localized Store Risk",
+                "estimatedRisk": (
+                    "Regulatory & Safety Risk"
+                    if prio.get("isSafetyPolicy")
+                    else "Severe Operational Risk"
+                    if max_sev in {"High", "Critical"}
+                    else "Localized Store Risk"
+                ),
                 "suggestedDepartment": dept,
-                "escalationRecommendation": f"{len(rows)} reports submitted for {issue_label} at {sid}. Review with {dept}.",
-                "policyFlag": None,
-                "dailySeries": [{"day": "Today", "reports": len(rows), "baseline": 0.2}],
+                "escalationRecommendation": (
+                    f"{prio['customerReportCount']} customer + {prio['employeeReportCount']} employee report(s) "
+                    f"for {canon_label} at {sid}. {prio['priorityRationale']}."
+                ),
+                "policyFlag": prio.get("policyFlag"),
+                "mergedIncidentId": f"GRP-{sid}-{canon_code}",
+                "dailySeries": daily_series,
+                "hasHistoricalBaseline": has_hist,
                 "evidenceSnippets": [
                     {
                         "channel": r["channel"],
+                        "sourceLabel": r["sourceLabel"],
                         "language": "User Submitted",
                         "original": str(r["fb"].get("feedback_text") or "")[:200],
                         "normalized": str(r["fb"].get("feedback_text") or "")[:200],
                         "timestamp": str(r["fb"].get("created_at") or "").replace("T", " ")[:16],
                     }
-                    for r in rows[:4]
+                    for r in cur_rows[:6]
                 ],
             }
         )
         idx += 1
 
-    # 5. Cross-channel clusters strictly within this user's submissions
+    emerging_alerts.sort(key=lambda a: (-float(a.get("combinedPriorityScore") or 0), -a["currentWeekCount"]))
+
+    # 5. Store-level grouped issues (both cross-source Customer + Employee & repeated reports at same store)
     dedup_clusters = []
-    c_idx = 1
-    for (sid, issue_label), rows in by_store_issue.items():
-        ch_list = sorted({r["channel"] for r in rows})
-        if len(ch_list) < 2:
+    for gkey, rows in group_rows_map.items():
+        if len(rows) < 2:
             continue
-        max_sev = max((r["severity"] for r in rows), key=lambda s: SEVERITY_RANK.get(s.lower(), 0))
+        sid = rows[0]["storeId"]
+        canon_code = rows[0]["canonicalCode"]
+        canon_label = rows[0]["canonicalLabel"]
+        prio = group_priority_map[gkey]
+        ch_list = sorted({r["channel"] for r in rows})
+        dept = rows[0]["canonicalDepartment"] if rows[0]["canonicalDepartment"] in VALID_DEPARTMENTS else rows[0]["department"]
         dedup_clusters.append(
             {
-                "mergedIncidentId": f"USR-INC-{c_idx:04d}",
-                "canonicalIssue": issue_label,
+                "mergedIncidentId": f"GRP-{sid}-{canon_code}",
+                "canonicalIssue": canon_label,
                 "storeId": sid,
-                "storeName": f"Store {sid}",
+                "storeName": rows[0]["storeName"],
                 "region": rows[0]["region"],
-                "department": rows[0]["department"],
-                "severity": max_sev,
+                "department": dept,
+                "severity": prio["effectiveSeverity"],
+                "combinedPriority": prio["combinedPriority"],
+                "combinedPriorityScore": prio["combinedPriorityScore"],
+                "priorityRationale": prio["priorityRationale"],
+                "customerReportCount": prio["customerReportCount"],
+                "employeeReportCount": prio["employeeReportCount"],
                 "matchedCount": len(rows),
-                "similarityConfidence": 85.0,
+                "similarityConfidence": 90.0 if prio["isCrossSourceCorroborated"] else 85.0,
                 "firstReportedAt": str(rows[-1]["fb"].get("created_at") or "").replace("T", " ")[:16],
                 "lastReportedAt": str(rows[0]["fb"].get("created_at") or "").replace("T", " ")[:16],
                 "channels": ch_list,
@@ -893,18 +1269,19 @@ def get_user_dashboard(authorization: Optional[str] = Header(default=None)) -> d
                     {
                         "id": str(r["fb"]["id"]),
                         "channel": r["channel"],
-                        "reporterType": "Submitted Feedback",
+                        "reporterType": r["sourceLabel"],
+                        "sourceDetail": r["sourceDetail"],
                         "language": "User Input",
                         "originalText": str(r["fb"].get("feedback_text") or "")[:200],
                         "normalizedText": str(r["fb"].get("feedback_text") or "")[:200],
                         "timestamp": str(r["fb"].get("created_at") or "").replace("T", " ")[:16],
-                        "similarityToCanonical": 85.0,
+                        "similarityToCanonical": 90.0,
                     }
                     for r in rows
                 ],
             }
         )
-        c_idx += 1
+    dedup_clusters.sort(key=lambda c: (-float(c.get("combinedPriorityScore") or 0), -c["matchedCount"]))
 
     return {
         "userId": user["id"],
@@ -935,8 +1312,9 @@ def get_shared_reference(authorization: Optional[str] = Header(default=None)) ->
     """Authorized AI model evaluation metrics & store/taxonomy reference data."""
     token, user = _require_authenticated_user(authorization)
     s = _load_shared_summary()
+    auth_role, _ = _resolve_authenticated_role(user, token)
     try:
-        user_recs = fetch_user_supabase_records(token, user["id"])
+        user_recs = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
         user_fb_count = len(user_recs["feedback_records"])
     except SupabaseRLSBlockedError:
         user_fb_count = 0
@@ -1192,8 +1570,10 @@ def predict_single_feedback(
 
     ml_channel, source_type, validated_submitter_role = _normalize_source_and_role(req, auth_role)
 
-    stores_df = pd.read_csv(DATA_DIR / "store_master.csv", dtype=str)
+    stores_df = _load_stores_df()
     taxonomy_df = pd.read_csv(DATA_DIR / "issue_taxonomy.csv", dtype=str)
+    tax_lookup = _load_taxonomy_lookup()
+    clean_req_store = normalize_store_id(req.store_id)
 
     row_df = pd.DataFrame(
         [
@@ -1201,7 +1581,7 @@ def predict_single_feedback(
                 "feedback_id": "LIVE-001",
                 "channel": ml_channel,
                 "created_at": "2026-09-27T12:00:00",
-                "store_id": req.store_id or "",
+                "store_id": clean_req_store,
                 "rating": req.rating,
                 "text": req.text,
             }
@@ -1211,12 +1591,15 @@ def predict_single_feedback(
     suggested_id = pred.get("suggested_issue_type_id") or pred["issue_type_id"]
     tax_match = taxonomy_df[taxonomy_df["issue_type_id"] == suggested_id].iloc[0]
 
-    resolved_sid = recover_store_ids(row_df, stores_df).iloc[0] or req.store_id or None
-    resolved_region = req.region
+    recovered_raw = recover_store_ids(row_df, stores_df).iloc[0]
+    resolved_sid = normalize_store_id(recovered_raw or clean_req_store) or None
+    resolved_region = req.region.strip() if req.region and req.region.strip() else None
     if resolved_sid and not resolved_region:
-        sm_match = stores_df[stores_df["store_id"].str.upper() == resolved_sid.upper()]
-        if not sm_match.empty:
-            resolved_region = str(sm_match["region"].iloc[0])
+        inferred_reg = infer_region_from_store_id(resolved_sid, stores_df)
+        if inferred_reg:
+            resolved_region = inferred_reg.capitalize()
+
+    resolved_store_name: Optional[str] = resolve_store_name(resolved_sid, stores_df) if resolved_sid else None
 
     is_low_conf = bool(pred.get("is_low_confidence"))
     outcome_status = str(pred.get("outcome_status") or ("uncertain" if is_low_conf else "recognised"))
@@ -1262,6 +1645,10 @@ def predict_single_feedback(
         esc_rule = escalation_rule_label(pred["severity"], tax_match["policy_severity_floor"])
         issue_label = f"{pred['issue_type_id']}: {issue_name}"
 
+    canon_code, _, _, is_groupable = canonicalize_issue(issue_label, req.text, ui_dept, tax_lookup)
+    store_group_key = build_store_group_key(resolved_sid or "", canon_code, is_groupable)
+    src_info = classify_feedback_source(validated_submitter_role, ml_channel, source_type)
+
     response = {
         "outcome_status": outcome_status,
         "outcome_message": outcome_message,
@@ -1277,9 +1664,15 @@ def predict_single_feedback(
         "suggested_issue_name": str(tax_match["issue_type"]),
         "escalation_rule": esc_rule,
         "resolved_store_id": resolved_sid,
+        "store_name": resolved_store_name or "Store Unspecified",
+        "store_identification_required": not bool(resolved_sid),
         "resolved_region": resolved_region,
+        "canonical_issue_id": canon_code,
+        "store_group_key": store_group_key,
         "submitter_role": validated_submitter_role,
         "source_type": source_type,
+        "source_group": src_info["sourceGroup"],
+        "source_label": src_info["sourceBadge"],
         "customer_safe": False,
         "savedToSupabase": False,
         "storageError": None,
@@ -1287,21 +1680,14 @@ def predict_single_feedback(
         "emailNotification": None,
     }
 
-    resolved_store_name: Optional[str] = None
-    if resolved_sid:
-        sm_name_match = stores_df[stores_df["store_id"].str.upper() == resolved_sid.upper()]
-        if not sm_name_match.empty and "store_name" in sm_name_match.columns:
-            val = str(sm_name_match["store_name"].iloc[0] or "").strip()
-            if val:
-                resolved_store_name = val
-
-    if req.save_to_supabase and token and outcome_status != "irrelevant":
+    if req.save_to_supabase and outcome_status != "irrelevant":
         try:
-            user = auth_user or verify_user_jwt(token)
-            upsert_profile(token, user)
+            user = (auth_user or verify_user_jwt(token)) if token else None
+            if token and user:
+                upsert_profile(token, user)
             saved = save_feedback_prediction_and_action(
                 access_token=token,
-                user_id=user["id"],
+                user_id=user["id"] if user else None,
                 feedback_text=req.text,
                 source=ml_channel,
                 store_id=resolved_sid,
@@ -1312,13 +1698,16 @@ def predict_single_feedback(
                 department=ui_dept,
                 confidence=float(pred["confidence"]),
                 action_description=f"Review {issue_label} for {resolved_sid or 'store/digital'} ({esc_rule}).",
-                submitter_role=validated_submitter_role,
+                submitter_role=validated_submitter_role if user else "customer",
                 source_type=source_type,
                 rating=req.rating,
                 priority=esc_rule,
                 model_version="rt05-tfidf-v1",
                 prediction_status="low_confidence" if is_low_conf else "success",
                 feedback_status="Needs Review" if is_low_conf else ("Routed" if int(pred["actionable"]) == 1 else "Logged"),
+                canonical_issue_id=canon_code,
+                store_group_key=store_group_key,
+                auth_role=auth_role,
             )
             response["savedToSupabase"] = True
             fb_id = saved["feedback_record"]["id"]
@@ -1328,7 +1717,7 @@ def predict_single_feedback(
                 "action_id": saved["action_item"]["id"] if saved.get("action_item") else None,
             }
 
-            if should_trigger_high_severity_email(outcome_status, pred["severity"], ui_dept):
+            if token and user and should_trigger_high_severity_email(outcome_status, pred["severity"], ui_dept):
                 submitted_at = str(
                     saved["feedback_record"].get("created_at") or datetime.now(timezone.utc).isoformat()
                 )
@@ -1349,7 +1738,13 @@ def predict_single_feedback(
                     submitted_at=submitted_at,
                 )
         except SupabaseRLSBlockedError as exc:
-            response["storageError"] = str(exc)
+            if not token and exc.status_code in {401, 403}:
+                response["storageError"] = (
+                    "Public customer submission requires running supabase/migrations/005_shared_store_feedback_rls.sql "
+                    "in Supabase (or signing in)."
+                )
+            else:
+                response["storageError"] = str(exc)
 
     if auth_role == "customer":
         notif = response.get("emailNotification")
@@ -1381,6 +1776,7 @@ def predict_single_feedback(
             "submitter_role": "customer",
             "source_type": source_type,
             "resolved_store_id": resolved_sid,
+            "store_identification_required": not bool(resolved_sid),
             "resolved_region": resolved_region,
             "savedToSupabase": response["savedToSupabase"],
             "storageError": response["storageError"],
@@ -1432,8 +1828,9 @@ def sync_supabase_profile(authorization: Optional[str] = Header(default=None)) -
 @app.get("/api/v1/supabase/records")
 def get_supabase_records(authorization: Optional[str] = Header(default=None)) -> dict:
     token, user = _require_authenticated_user(authorization)
+    auth_role, _ = _resolve_authenticated_role(user, token)
     try:
-        return fetch_user_supabase_records(token, user["id"])
+        return fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -1445,16 +1842,26 @@ def patch_supabase_action(
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
     token, user = _require_authenticated_user(authorization)
+    auth_role, _ = _resolve_authenticated_role(user, token)
     try:
-        updated = update_action_item_status(
-            token,
-            user_id=user["id"],
-            action_id=action_id,
-            status=req.status,
-            assigned_department=req.assigned_department,
-            assigned_to=req.assigned_to,
-            resolution_notes=req.resolution_notes,
-        )
+        ids_to_update = [action_id]
+        for extra_id in req.grouped_action_ids or []:
+            if str(extra_id) and str(extra_id) not in ids_to_update:
+                ids_to_update.append(str(extra_id))
+        updated = None
+        for aid in ids_to_update:
+            res = update_action_item_status(
+                token,
+                user_id=user["id"],
+                action_id=aid,
+                status=req.status,
+                assigned_department=req.assigned_department,
+                assigned_to=req.assigned_to,
+                resolution_notes=req.resolution_notes,
+                auth_role=auth_role,
+            )
+            if aid == action_id:
+                updated = res
         return {"status": "ok", "action_item": updated}
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -1545,8 +1952,9 @@ def update_department_email_settings(
 def retry_all_failed_email_notifications(authorization: Optional[str] = Header(default=None)) -> dict:
     """Retry all failed/pending high-severity email notifications for the authenticated user without duplicating sent emails."""
     token, user = _require_authenticated_user(authorization)
+    auth_role, _ = _resolve_authenticated_role(user, token)
     try:
-        raw_records = fetch_user_supabase_records(token, user["id"])
+        raw_records = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -1650,8 +2058,9 @@ def retry_high_severity_email_notification(
 ) -> dict:
     """Safely retry a failed/pending high-severity email notification without duplicating sent emails."""
     token, user = _require_authenticated_user(authorization)
+    auth_role, _ = _resolve_authenticated_role(user, token)
     try:
-        raw_records = fetch_user_supabase_records(token, user["id"])
+        raw_records = fetch_user_supabase_records(token, user["id"], auth_role=auth_role)
     except SupabaseRLSBlockedError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 

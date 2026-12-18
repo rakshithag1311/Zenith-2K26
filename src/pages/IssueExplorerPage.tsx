@@ -162,14 +162,15 @@ export function IssueExplorerPage({
 
     const byCat = new Map<string, typeof validIssues>();
     for (const entry of validIssues) {
-      const list = byCat.get(entry.issueCategory) ?? [];
+      const code = (entry.canonicalIssueId || entry.issueCategory.split(':', 1)[0] || entry.issueCategory).trim().toUpperCase();
+      const list = byCat.get(code) ?? [];
       list.push(entry);
-      byCat.set(entry.issueCategory, list);
+      byCat.set(code, list);
     }
 
-    const categories: IssueCategory[] = Array.from(byCat.entries()).map(([issueLabel, rows]) => {
+    const categories: IssueCategory[] = Array.from(byCat.entries()).map(([issueCode, rows]) => {
+      const issueLabel = rows[0].issueCategory;
       const colonIdx = issueLabel.indexOf(':');
-      const issueCode = colonIdx >= 0 ? issueLabel.slice(0, colonIdx).trim() : issueLabel;
       const taxMatch = taxByCode.get(issueCode.toUpperCase());
       const issueName = taxMatch?.name ?? (colonIdx >= 0 ? issueLabel.slice(colonIdx + 1).trim() : issueLabel);
       const dept = taxMatch?.department ?? rows[0].department;
@@ -184,12 +185,18 @@ export function IssueExplorerPage({
       const storesSet = Array.from(
         new Set(rows.map((r) => r.storeId).filter((s) => s && s !== 'UNASSIGNED'))
       ).sort();
+      const customerReports = rows.filter(
+        (r) => (r.sourceGroup ?? (r.submitterRole === 'employee' || r.channel === 'Staff WhatsApp Notes' ? 'employee' : 'customer')) === 'customer'
+      ).length;
+      const employeeReports = rows.length - customerReports;
+      const uniqueIncidents = new Set(rows.map((r) => r.storeGroupKey ?? `SINGLE::${r.id}`)).size;
       const actCount = rows.filter((r) => r.actionable).length;
       const nonActCount = rows.length - actCount;
       const actPct = Math.round((actCount / rows.length) * 100);
 
       const prevRows = regionStoreScoped.filter((e) => {
-        if (e.issueCategory !== issueLabel) return false;
+        const eCode = (e.canonicalIssueId || e.issueCategory.split(':', 1)[0] || e.issueCategory).trim().toUpperCase();
+        if (eCode !== issueCode) return false;
         const ts = parseEntryMs(e.timestamp, e.date);
         return !Number.isNaN(ts) && ts >= prevCutoffMs && ts < cutoffMs;
       });
@@ -200,7 +207,8 @@ export function IssueExplorerPage({
         const wEnd = nowMs - wBack * 7 * dayMs;
         const wStart = wEnd - 7 * dayMs;
         return regionStoreScoped.filter((e) => {
-          if (e.issueCategory !== issueLabel) return false;
+          const eCode = (e.canonicalIssueId || e.issueCategory.split(':', 1)[0] || e.issueCategory).trim().toUpperCase();
+          if (eCode !== issueCode) return false;
           const ts = parseEntryMs(e.timestamp, e.date);
           return !Number.isNaN(ts) && ts >= wStart && ts < wEnd;
         }).length;
@@ -211,6 +219,9 @@ export function IssueExplorerPage({
         name: issueName || issueLabel,
         department: dept,
         reports: rows.length,
+        customerReports,
+        employeeReports,
+        uniqueStoreIncidents: uniqueIncidents,
         previousReports: prevRows.length,
         affectedStores: storesSet.length,
         severity: maxSev,
@@ -222,6 +233,9 @@ export function IssueExplorerPage({
         evidenceQuotes: rows.map((r) => ({
           storeId: r.storeId,
           channel: r.channel,
+          sourceLabel:
+            r.sourceLabel ??
+            (r.submitterRole === 'employee' || r.channel === 'Staff WhatsApp Notes' ? 'Employee' : 'Customer'),
           quote: r.originalText,
           date: r.date,
         })),
@@ -545,6 +559,12 @@ export function IssueExplorerPage({
 
                     {issue.severityBreakdown && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                        <span className="px-1.5 py-0.5 rounded bg-[#9CA764]/20 text-[#20251C] font-sans font-semibold">
+                          Customer: {issue.customerReports ?? 0}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#343D25] text-[#FAF7EC] font-sans font-semibold">
+                          Employee: {issue.employeeReports ?? 0}
+                        </span>
                         {(['Critical', 'High', 'Medium', 'Low'] as Severity[]).map((sev) => {
                           const cnt = issue.severityBreakdown?.[sev] ?? 0;
                           if (cnt === 0) return null;
@@ -736,8 +756,17 @@ export function IssueExplorerPage({
                   return (
                     <div key={rowKey} className="rounded-lg bg-[#F1E8C7]/50 border border-[#DCE2C4] p-3 text-xs space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-semibold text-[#343D25]">
-                          {ev.storeId || 'Store Unspecified'} · {ev.channel} · {ev.date}
+                        <span className="font-mono font-semibold text-[#343D25] flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-sans text-[10px] font-bold ${
+                              ev.sourceLabel === 'Employee'
+                                ? 'bg-[#343D25] text-[#FAF7EC]'
+                                : 'bg-[#9CA764]/25 text-[#20251C]'
+                            }`}
+                          >
+                            {ev.sourceLabel || 'Customer'}
+                          </span>
+                          <span>{ev.storeId || 'Store Unspecified'} · {ev.channel} · {ev.date}</span>
                         </span>
                         <button
                           type="button"

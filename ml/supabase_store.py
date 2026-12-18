@@ -140,10 +140,9 @@ def _request_json(
 ) -> Any:
     headers = {
         "apikey": anon_key,
+        "Authorization": f"Bearer {access_token or anon_key}",
         "Content-Type": "application/json",
     }
-    if access_token:
-        headers["Authorization"] = f"Bearer {access_token}"
     if extra_headers:
         headers.update(extra_headers)
 
@@ -174,6 +173,8 @@ def verify_user_jwt(access_token: str) -> Dict[str, Any]:
 def fetch_user_profile(access_token: str, user_id: str) -> Optional[Dict[str, Any]]:
     """Fetch the authenticated user's profile row from `profiles`."""
     url, anon_key = get_supabase_config()
+    if not url or not anon_key:
+        return None
     uid_q = urllib.parse.quote(str(user_id), safe="")
     rows = _request_json(
         f"{url}/rest/v1/profiles?id=eq.{uid_q}&select=*&limit=1",
@@ -232,26 +233,43 @@ def upsert_profile(access_token: str, user: Dict[str, Any]) -> Optional[Dict[str
     return res[0] if isinstance(res, list) and res else res
 
 
+def fetch_stores_catalog(access_token: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Fetch authoritative store records from `public.stores`, returning [] if unavailable."""
+    url, anon_key = get_supabase_config()
+    if not url or not anon_key:
+        return []
+    try:
+        rows = _request_json(
+            f"{url}/rest/v1/stores?select=store_id,store_name,city,region,is_active&order=store_id.asc&limit=500",
+            anon_key,
+            access_token=access_token,
+        )
+        return rows if isinstance(rows, list) else []
+    except SupabaseRLSBlockedError:
+        return []
+
+
 def _insert_with_optional_user_id(
     url: str,
     anon_key: str,
-    access_token: str,
+    access_token: Optional[str],
     table: str,
     payload: Dict[str, Any],
-    user_id: str,
+    user_id: Optional[str],
 ) -> Any:
-    """Insert a row including `user_id` for RLS, falling back if the table lacks `user_id`."""
+    """Insert a row including `user_id` for RLS when present, falling back if the table lacks `user_id`."""
+    insert_payload = {**payload, "user_id": user_id} if user_id else dict(payload)
     try:
         return _request_json(
             f"{url}/rest/v1/{table}",
             anon_key,
             access_token=access_token,
             method="POST",
-            payload={**payload, "user_id": user_id},
+            payload=insert_payload,
             extra_headers={"Prefer": "return=representation"},
         )
     except SupabaseRLSBlockedError as exc:
-        if exc.status_code == 400 and "user_id" in str(exc).lower():
+        if user_id and exc.status_code == 400 and "user_id" in str(exc).lower():
             return _request_json(
                 f"{url}/rest/v1/{table}",
                 anon_key,
@@ -263,9 +281,70 @@ def _insert_with_optional_user_id(
         raise
 
 
-def save_feedback_prediction_and_action(
+def _load_default_taxonomy_lookup() -> Dict[str, Dict[str, str]]:
+    """Load taxonomy lookup once for canonical issue + combined priority calculations."""
+    tax_path = ROOT / "data" / "issue_taxonomy.csv"
+    if not tax_path.exists():
+        return {}
+    import csv
+
+    dept_map = {
+        "Store Ops": "Store Operations",
+        "Supply Chain": "Supply Chain",
+        "Merchandising": "Merchandising",
+        "Digital": "Digital",
+        "HR": "HR",
+        "None (not actionable)": "None (not actionable)",
+    }
+    lookup: Dict[str, Dict[str, str]] = {}
+    with tax_path.open("r", encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            iid = str(row.get("issue_type_id") or "").strip().upper()
+            if not iid:
+                continue
+            owner = str(row.get("owner_function") or "Store Ops")
+            lookup[iid] = {
+                "name": str(row.get("issue_type") or iid),
+                "description": str(row.get("description") or ""),
+                "owner": dept_map.get(owner, owner),
+                "floor": str(row.get("policy_severity_floor") or "low").lower(),
+            }
+    return lookup
+
+
+def _record_action_feedback_link(
+    url: str,
+    anon_key: str,
     access_token: str,
     user_id: str,
+    action_item_id: str,
+    feedback_id: str,
+    store_id: Optional[str],
+    canonical_issue_id: Optional[str],
+) -> None:
+    """Best-effort insert into `action_item_feedback_links` when migration 004 is applied."""
+    try:
+        _request_json(
+            f"{url}/rest/v1/action_item_feedback_links?on_conflict=action_item_id,feedback_id",
+            anon_key,
+            access_token=access_token,
+            method="POST",
+            payload={
+                "user_id": user_id,
+                "action_item_id": str(action_item_id),
+                "feedback_id": str(feedback_id),
+                "store_id": store_id,
+                "canonical_issue_id": canonical_issue_id,
+            },
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+        )
+    except SupabaseRLSBlockedError:
+        pass
+
+
+def save_feedback_prediction_and_action(
+    access_token: Optional[str],
+    user_id: Optional[str],
     feedback_text: str,
     source: str,
     store_id: Optional[str],
@@ -283,15 +362,84 @@ def save_feedback_prediction_and_action(
     model_version: str = "rt05-tfidf-v1",
     prediction_status: str = "success",
     feedback_status: str = "Received",
+    canonical_issue_id: Optional[str] = None,
+    store_group_key: Optional[str] = None,
+    auth_role: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Save feedback_records -> ml_predictions -> action_items under verified user_id."""
+    """Save feedback_records -> ml_predictions -> unified action_items under verified user_id."""
+    from datetime import datetime, timezone
+
+    from ml.unification import (
+        build_store_group_key,
+        canonicalize_issue,
+        compute_combined_priority,
+        normalize_store_id,
+    )
+
     url, anon_key = get_supabase_config()
+    tax_lookup = _load_default_taxonomy_lookup()
+    norm_store = normalize_store_id(store_id)
+    canon_code, canon_label, canon_dept, is_groupable = canonicalize_issue(
+        issue_type, feedback_text, department, tax_lookup
+    )
+    effective_canon_id = canonical_issue_id or canon_code
+    effective_group_key = store_group_key or build_store_group_key(norm_store, effective_canon_id, is_groupable)
+
+    # For unauthenticated public customer submissions, prefer the secure RPC function
+    # so `anon` never needs SELECT RLS access on feedback/prediction/action tables.
+    if not access_token or not user_id:
+        try:
+            rpc_res = _request_json(
+                f"{url}/rest/v1/rpc/submit_public_customer_feedback",
+                anon_key,
+                access_token=None,
+                method="POST",
+                payload={
+                    "p_feedback_text": feedback_text,
+                    "p_source": source,
+                    "p_source_type": source_type or source,
+                    "p_store_id": norm_store or None,
+                    "p_region": region,
+                    "p_rating": int(round(rating)) if rating is not None else None,
+                    "p_canonical_issue_id": effective_canon_id or None,
+                    "p_store_group_key": effective_group_key or None,
+                    "p_issue_type": issue_type,
+                    "p_severity": str(severity).capitalize(),
+                    "p_actionable": int(actionable),
+                    "p_department": department,
+                    "p_confidence": float(confidence),
+                    "p_priority": priority or str(severity).capitalize(),
+                    "p_model_version": model_version,
+                    "p_prediction_status": prediction_status,
+                    "p_feedback_status": feedback_status,
+                    "p_action_description": action_description,
+                },
+            )
+            if isinstance(rpc_res, dict) and rpc_res.get("feedback_id"):
+                return {
+                    "feedback_record": {
+                        "id": rpc_res["feedback_id"],
+                        "created_at": rpc_res.get("created_at"),
+                        "store_id": norm_store or None,
+                        "submitter_role": "customer",
+                    },
+                    "ml_prediction": {"id": rpc_res.get("prediction_id")},
+                    "action_item": {"id": rpc_res["action_id"]} if rpc_res.get("action_id") else None,
+                }
+        except SupabaseRLSBlockedError as rpc_exc:
+            if rpc_exc.status_code != 404:
+                raise
+            # Fall through to direct insert if RPC is not yet created
+            raise SupabaseRLSBlockedError(
+                401,
+                "Public customer submission requires running supabase/migrations/005_shared_store_feedback_rls.sql in Supabase (or signing in).",
+            ) from rpc_exc
 
     fb_base_payload: Dict[str, Any] = {
         "user_id": user_id,
         "feedback_text": feedback_text,
         "source": source,
-        "store_id": store_id,
+        "store_id": norm_store or None,
         "region": region,
     }
     fb_extended_payload: Dict[str, Any] = {
@@ -299,31 +447,44 @@ def save_feedback_prediction_and_action(
         "submitter_role": submitter_role,
         "source_type": source_type or source,
         "status": feedback_status,
+        **({"canonical_issue_id": effective_canon_id} if effective_canon_id else {}),
+        **({"store_group_key": effective_group_key} if effective_group_key else {}),
     }
     if rating is not None:
         fb_extended_payload["rating"] = int(round(rating))
-    try:
-        fb_rows = _request_json(
+
+    def _insert_feedback(payload: Dict[str, Any]) -> Any:
+        return _request_json(
             f"{url}/rest/v1/feedback_records",
             anon_key,
             access_token=access_token,
             method="POST",
-            payload=fb_extended_payload,
+            payload=payload,
             extra_headers={"Prefer": "return=representation"},
         )
+
+    try:
+        fb_rows = _insert_feedback(fb_extended_payload)
     except SupabaseRLSBlockedError as exc:
         err_l = str(exc).lower()
-        if exc.status_code == 400 and any(
+        if exc.status_code == 400 and ("canonical_issue_id" in err_l or "store_group_key" in err_l):
+            fb_001_payload = {
+                k: v for k, v in fb_extended_payload.items() if k not in {"canonical_issue_id", "store_group_key"}
+            }
+            try:
+                fb_rows = _insert_feedback(fb_001_payload)
+            except SupabaseRLSBlockedError as exc2:
+                err_l2 = str(exc2).lower()
+                if exc2.status_code == 400 and any(
+                    col in err_l2 for col in ("submitter_role", "source_type", "rating", "status")
+                ):
+                    fb_rows = _insert_feedback(fb_base_payload)
+                else:
+                    raise
+        elif exc.status_code == 400 and any(
             col in err_l for col in ("submitter_role", "source_type", "rating", "status")
         ):
-            fb_rows = _request_json(
-                f"{url}/rest/v1/feedback_records",
-                anon_key,
-                access_token=access_token,
-                method="POST",
-                payload=fb_base_payload,
-                extra_headers={"Prefer": "return=representation"},
-            )
+            fb_rows = _insert_feedback(fb_base_payload)
         else:
             raise
     fb_row = fb_rows[0] if isinstance(fb_rows, list) and fb_rows else fb_rows
@@ -355,29 +516,142 @@ def save_feedback_prediction_and_action(
 
     action_row = None
     if actionable == 1 or str(severity).lower() in {"high", "critical"}:
-        # Prevent duplicate open action items for the same user, store, department, and feedback
-        existing_records = fetch_user_supabase_records(access_token, user_id)
+        if access_token and user_id:
+            existing_records = fetch_user_supabase_records(access_token, user_id, auth_role=auth_role)
+        else:
+            existing_records = {"feedback_records": [], "ml_predictions": [], "action_items": [], "email_notifications": []}
         fb_by_id = {str(r.get("id")): r for r in existing_records["feedback_records"]}
         pred_by_id = {str(p.get("id")): p for p in existing_records["ml_predictions"]}
-        norm_text = " ".join(feedback_text.lower().split())
-        norm_store = (store_id or "").strip().upper()
+        pred_by_fb = {str(p.get("feedback_id")): p for p in existing_records["ml_predictions"] if p.get("feedback_id")}
 
+        if str(feedback_id) not in fb_by_id:
+            fb_by_id[str(feedback_id)] = fb_row
+        if str(prediction_id) not in pred_by_id:
+            pred_by_id[str(prediction_id)] = pred_row
+            pred_by_fb[str(feedback_id)] = pred_row
+
+        matching_group_rows: List[Dict[str, Any]] = []
+        matching_pred_ids = set()
+        if effective_group_key:
+            for f_id_str, f_rec in fb_by_id.items():
+                p_rec = pred_by_fb.get(f_id_str)
+                if not p_rec:
+                    continue
+                f_store = normalize_store_id(f_rec.get("store_id"))
+                f_code, _, f_dept, f_grp = canonicalize_issue(
+                    str(p_rec.get("issue_type") or ""),
+                    str(f_rec.get("feedback_text") or ""),
+                    str(p_rec.get("department") or ""),
+                    tax_lookup,
+                )
+                f_key = build_store_group_key(f_store, f_code, f_grp)
+                if f_key == effective_group_key and str(p_rec.get("department") or f_dept) == department:
+                    matching_pred_ids.add(str(p_rec.get("id")))
+                    matching_group_rows.append(
+                        {
+                            "fb": f_rec,
+                            "severity": str(p_rec.get("severity") or severity),
+                            "submitterRole": f_rec.get("submitter_role"),
+                            "source": f_rec.get("source"),
+                            "sourceType": f_rec.get("source_type"),
+                        }
+                    )
+
+        if not matching_group_rows:
+            matching_group_rows = [
+                {
+                    "fb": fb_row,
+                    "severity": severity,
+                    "submitterRole": submitter_role,
+                    "source": source,
+                    "sourceType": source_type or source,
+                }
+            ]
+
+        combined_info = compute_combined_priority(
+            matching_group_rows,
+            canonical_code=effective_canon_id,
+            taxonomy_lookup=tax_lookup,
+        )
+        linked_fb_ids = sorted(
+            {str((r.get("fb") or {}).get("id")) for r in matching_group_rows if (r.get("fb") or {}).get("id")}
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        norm_text = " ".join(feedback_text.lower().split())
         for act in existing_records["action_items"]:
             if str(act.get("status") or "").lower() in {"resolved", "rejected"}:
                 continue
             if str(act.get("assigned_department") or "") != department:
                 continue
+            if effective_group_key and (
+                str(act.get("store_group_key") or "") == effective_group_key
+                or str(act.get("prediction_id")) in matching_pred_ids
+            ):
+                action_row = act
+                break
             prev_pred = pred_by_id.get(str(act.get("prediction_id"))) or {}
             prev_fb = fb_by_id.get(str(prev_pred.get("feedback_id"))) or {}
             prev_text = " ".join(str(prev_fb.get("feedback_text") or "").lower().split())
-            prev_store = str(prev_fb.get("store_id") or "").strip().upper()
+            prev_store = normalize_store_id(prev_fb.get("store_id"))
             if prev_text == norm_text and prev_store == norm_store:
                 action_row = act
                 break
 
-        if action_row is None:
+        if action_row is not None and effective_group_key:
+            # Update the unified store action item with combined priority & report counts
+            encoded_act_id = urllib.parse.quote(str(action_row["id"]), safe="")
+            patch_payload: Dict[str, Any] = {
+                "priority": combined_info["combinedPriority"],
+                "updated_at": now_iso,
+                "store_id": norm_store or None,
+                "canonical_issue_id": effective_canon_id,
+                "store_group_key": effective_group_key,
+                "combined_priority_score": combined_info["combinedPriorityScore"],
+                "customer_report_count": combined_info["customerReportCount"],
+                "employee_report_count": combined_info["employeeReportCount"],
+                "latest_reported_at": combined_info["latestReportedAt"],
+                "linked_feedback_ids": linked_fb_ids,
+            }
+            try:
+                patched = _request_json(
+                    f"{url}/rest/v1/action_items?id=eq.{encoded_act_id}",
+                    anon_key,
+                    access_token=access_token,
+                    method="PATCH",
+                    payload=patch_payload,
+                    extra_headers={"Prefer": "return=representation"},
+                )
+                if isinstance(patched, list) and patched:
+                    action_row = patched[0]
+            except SupabaseRLSBlockedError as exc:
+                err_l = str(exc).lower()
+                if exc.status_code == 400:
+                    minimal_patch = {
+                        k: v
+                        for k, v in {"priority": combined_info["combinedPriority"], "updated_at": now_iso}.items()
+                        if k not in err_l
+                    }
+                    if minimal_patch:
+                        try:
+                            _request_json(
+                                f"{url}/rest/v1/action_items?id=eq.{encoded_act_id}",
+                                anon_key,
+                                access_token=access_token,
+                                method="PATCH",
+                                payload=minimal_patch,
+                                extra_headers={"Prefer": "return=minimal"},
+                            )
+                        except SupabaseRLSBlockedError:
+                            pass
+            _record_action_feedback_link(
+                url, anon_key, access_token, user_id,
+                str(action_row["id"]), str(feedback_id), norm_store or None, effective_canon_id,
+            )
+        elif action_row is None:
             is_valid_dept = department not in {"Needs Manual Review", "None (not actionable)", ""}
             default_owner = f"{department} Team" if is_valid_dept else None
+            effective_priority = combined_info["combinedPriority"] if effective_group_key else str(severity or "Medium").capitalize()
             act_base = {
                 "prediction_id": prediction_id,
                 "action_description": action_description,
@@ -386,22 +660,62 @@ def save_feedback_prediction_and_action(
             }
             act_ext = {
                 **act_base,
-                "priority": str(severity or "Medium").capitalize(),
+                "priority": effective_priority,
                 **({"assigned_to": default_owner} if default_owner else {}),
             }
+            act_unified = (
+                {
+                    **act_ext,
+                    "store_id": norm_store or None,
+                    "canonical_issue_id": effective_canon_id,
+                    "store_group_key": effective_group_key,
+                    "combined_priority_score": combined_info["combinedPriorityScore"],
+                    "customer_report_count": combined_info["customerReportCount"],
+                    "employee_report_count": combined_info["employeeReportCount"],
+                    "latest_reported_at": combined_info["latestReportedAt"],
+                    "linked_feedback_ids": linked_fb_ids,
+                }
+                if effective_group_key
+                else act_ext
+            )
             try:
                 act_rows = _insert_with_optional_user_id(
-                    url, anon_key, access_token, "action_items", act_ext, user_id
+                    url, anon_key, access_token, "action_items", act_unified, user_id
                 )
             except SupabaseRLSBlockedError as exc:
                 err_l = str(exc).lower()
-                if exc.status_code == 400 and ("assigned_to" in err_l or "priority" in err_l):
+                if exc.status_code == 400 and effective_group_key and any(
+                    col in err_l
+                    for col in (
+                        "store_id", "canonical_issue_id", "store_group_key",
+                        "combined_priority_score", "customer_report_count",
+                        "employee_report_count", "latest_reported_at", "linked_feedback_ids",
+                    )
+                ):
+                    try:
+                        act_rows = _insert_with_optional_user_id(
+                            url, anon_key, access_token, "action_items", act_ext, user_id
+                        )
+                    except SupabaseRLSBlockedError as exc2:
+                        err_l2 = str(exc2).lower()
+                        if exc2.status_code == 400 and ("assigned_to" in err_l2 or "priority" in err_l2):
+                            act_rows = _insert_with_optional_user_id(
+                                url, anon_key, access_token, "action_items", act_base, user_id
+                            )
+                        else:
+                            raise
+                elif exc.status_code == 400 and ("assigned_to" in err_l or "priority" in err_l):
                     act_rows = _insert_with_optional_user_id(
                         url, anon_key, access_token, "action_items", act_base, user_id
                     )
                 else:
                     raise
             action_row = act_rows[0] if isinstance(act_rows, list) and act_rows else act_rows
+            if action_row and action_row.get("id") and effective_group_key:
+                _record_action_feedback_link(
+                    url, anon_key, access_token, user_id,
+                    str(action_row["id"]), str(feedback_id), norm_store or None, effective_canon_id,
+                )
 
     return {
         "feedback_record": fb_row,
@@ -415,13 +729,24 @@ def _in_filter(ids: List[str]) -> str:
     return f"in.({quoted})"
 
 
-def fetch_user_supabase_records(access_token: str, user_id: str) -> Dict[str, List[Dict[str, Any]]]:
-    """Fetch ONLY records belonging to verified `user_id` (enforces both RLS and user_id filter)."""
+def fetch_user_supabase_records(
+    access_token: str,
+    user_id: str,
+    auth_role: Optional[str] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Fetch store-level feedback records permitted by RLS.
+
+    - Customers (`auth_role == 'customer'` or unspecified): strict `user_id = eq.<user_id>`.
+    - Internal staff (`auth_role in {'employee', 'manager'}`): omit `user_id` filter so RLS
+      returns both customer and employee feedback across stores.
+    """
     url, anon_key = get_supabase_config()
     uid_q = urllib.parse.quote(str(user_id), safe="")
+    is_internal_staff = str(auth_role or "").strip().lower() in {"employee", "manager", "admin"}
+    fb_filter = "" if is_internal_staff else f"user_id=eq.{uid_q}&"
 
     fb_rows = _request_json(
-        f"{url}/rest/v1/feedback_records?user_id=eq.{uid_q}&select=*&order=created_at.desc&limit=500",
+        f"{url}/rest/v1/feedback_records?{fb_filter}select=*&order=created_at.desc&limit=500",
         anon_key,
         access_token=access_token,
     ) or []
@@ -486,10 +811,11 @@ def update_action_item_status(
     assigned_department: Optional[str] = None,
     assigned_to: Optional[str] = None,
     resolution_notes: Optional[str] = None,
+    auth_role: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Update status / assigned_department / assigned_to / resolution_notes on an `action_items` row."""
     url, anon_key = get_supabase_config()
-    user_records = fetch_user_supabase_records(access_token, user_id)
+    user_records = fetch_user_supabase_records(access_token, user_id, auth_role=auth_role)
     owned_map = {
         str(a["id"]): a for a in user_records["action_items"] if a.get("id") is not None
     }

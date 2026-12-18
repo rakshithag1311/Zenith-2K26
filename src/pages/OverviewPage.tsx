@@ -58,29 +58,29 @@ interface OverviewPageProps {
 const WORKFLOW_STEPS = [
   {
     step: '1',
-    title: 'Collect Feedback',
-    description: 'Add customer reviews or staff reports.',
+    title: 'Unified Store Feedback',
+    description: 'Combine customer reviews and staff shift notes by store.',
     Illustration: WorkflowCollectCartoon,
-    targetPage: 'feedback' as NavPageId,
+    targetPage: 'employee-feedback' as NavPageId,
   },
   {
     step: '2',
     title: 'AI Analysis',
-    description: 'AI understands and categorizes the feedback.',
+    description: 'AI understands and categorizes every report consistently.',
     Illustration: WorkflowAIRobotCartoon,
     targetPage: 'performance' as NavPageId,
   },
   {
     step: '3',
     title: 'Find Problems',
-    description: 'Discover common and urgent store issues.',
+    description: 'Discover common and rising store issues early.',
     Illustration: WorkflowFindProblemsCartoon,
     targetPage: 'issues' as NavPageId,
   },
   {
     step: '4',
     title: 'Take Action',
-    description: 'Assign tasks and track their resolution.',
+    description: 'Prioritize combined issues and track resolution.',
     Illustration: WorkflowTakeActionCartoon,
     targetPage: 'actions' as NavPageId,
   },
@@ -122,7 +122,10 @@ export function OverviewPage({
     ? [
         {
           label: 'Feedback Received',
-          subtitle: 'Total feedback analysed.',
+          subtitle:
+            typeof metrics.customerFeedbackCount === 'number' && typeof metrics.employeeFeedbackCount === 'number'
+              ? `${metrics.customerFeedbackCount} customer · ${metrics.employeeFeedbackCount} employee`
+              : 'Customer + employee reports.',
           value: metrics.totalFeedback,
           Icon: MessageSquareText,
           delta: `${metrics.totalFeedbackDeltaPct > 0 ? '+' : ''}${metrics.totalFeedbackDeltaPct}% vs last wk`,
@@ -130,18 +133,18 @@ export function OverviewPage({
           isUp: metrics.totalFeedbackDeltaPct >= 0,
           accent: 'text-[#303329]',
           tip: 'All customer reviews, app comments, staff notes, and call tickets analysed in your workspace.',
-          onClick: () => onNavigate('feedback'),
+          onClick: () => onNavigate('employee-feedback'),
         },
         {
           label: 'Problems Identified',
-          subtitle: 'Issues detected by AI.',
+          subtitle: 'Unique store-level issues (grouped).',
           value: metrics.issuesDetected,
           Icon: AlertTriangle,
           delta: `${metrics.issuesDetectedDeltaPct > 0 ? '+' : ''}${metrics.issuesDetectedDeltaPct}% vs last wk`,
           positiveGood: false,
           isUp: metrics.issuesDetectedDeltaPct >= 0,
           accent: 'text-[#303329]',
-          tip: 'Feedback messages describing a real store or product problem.',
+          tip: 'Unique store-level operational issues after grouping duplicate customer and employee complaints.',
           onClick: () => onNavigate('issues'),
         },
         {
@@ -231,11 +234,11 @@ export function OverviewPage({
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
               type="button"
-              onClick={() => onNavigate('feedback')}
+              onClick={() => onNavigate('employee-feedback')}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#9CA764] hover:bg-[#8E9A57] text-[#20251C] text-xs sm:text-sm font-bold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
-              <span>Submit Feedback</span>
+              <span>Open Employee Feedback</span>
             </button>
 
             {hasFeedback && (
@@ -322,17 +325,17 @@ export function OverviewPage({
               No feedback analysed yet
             </h3>
             <p className="text-xs sm:text-sm text-[#5A604D] leading-relaxed">
-              Your store statistics and charts will appear automatically as soon as you submit your first customer review or staff report. Try an example below or open Customer Feedback.
+              Your store statistics and charts will appear automatically as soon as you submit your first customer review or staff report. Try an example below or open Employee Feedback.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
               type="button"
-              onClick={() => onNavigate('feedback')}
+              onClick={() => onNavigate('employee-feedback')}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#9CA764] hover:bg-[#8E9A57] text-[#20251C] text-xs font-bold transition-colors cursor-pointer"
             >
               <MessageSquarePlus className="w-4 h-4" />
-              <span>Go to Customer Feedback</span>
+              <span>Open Unified Feedback Workspace</span>
             </button>
           </div>
         </motion.section>

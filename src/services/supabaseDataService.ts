@@ -124,6 +124,64 @@ export interface RawSupabaseUserRecords {
   email_notifications?: Record<string, unknown>[];
 }
 
+export interface CanonicalStoreOption {
+  store_id: string;
+  store_name: string;
+  city?: string;
+  region: string;
+}
+
+export const DEFAULT_CANONICAL_STORES: CanonicalStoreOption[] = [
+  { store_id: 'HYD-024', store_name: 'Hyderabad Store', city: 'Hyderabad', region: 'South' },
+  { store_id: 'ST-BLR-01', store_name: 'Indiranagar Store', city: 'Bengaluru', region: 'South' },
+  { store_id: 'ST-HYD-01', store_name: 'Banjara Hills Store', city: 'Hyderabad', region: 'South' },
+  { store_id: 'ST-CHN-01', store_name: 'T. Nagar Store', city: 'Chennai', region: 'South' },
+  { store_id: 'ST-MUM-02', store_name: 'Bandra Store', city: 'Mumbai', region: 'West' },
+  { store_id: 'ST-PUN-03', store_name: 'Kothrud Store', city: 'Pune', region: 'West' },
+  { store_id: 'ST-DEL-01', store_name: 'Connaught Place Store', city: 'New Delhi', region: 'North' },
+];
+
+/**
+ * Fetch the authoritative store list shared by both Customer and Employee submission forms.
+ * Reads from Supabase `public.stores`, falls back to `/api/v1/stores`, and finally to defaults.
+ */
+export async function fetchCanonicalStores(): Promise<CanonicalStoreOption[]> {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('stores')
+        .select('store_id, store_name, city, region, is_active')
+        .eq('is_active', true)
+        .order('store_id', { ascending: true })
+        .limit(500);
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data.map((row) => ({
+          store_id: String(row.store_id ?? '').trim().toUpperCase(),
+          store_name: String(row.store_name ?? row.store_id ?? '').trim(),
+          city: row.city ? String(row.city) : undefined,
+          region: String(row.region ?? 'South'),
+        }));
+      }
+    } catch {
+      // Fall through to /api/v1/stores
+    }
+  }
+
+  try {
+    const res = await fetch('/api/v1/stores');
+    if (res.ok) {
+      const payload = (await res.json()) as { stores?: CanonicalStoreOption[] };
+      if (Array.isArray(payload.stores) && payload.stores.length > 0) {
+        return payload.stores;
+      }
+    }
+  } catch {
+    // Fall through to defaults
+  }
+
+  return DEFAULT_CANONICAL_STORES;
+}
+
 export interface DirectSavePredictionInput {
   feedback_text: string;
   source: string;
@@ -153,6 +211,23 @@ export interface DirectSavePredictionResult {
  * Save feedback_records -> ml_predictions -> action_items directly via browser Supabase client
  * under the authenticated user's session & RLS (used when Python backend cannot reach Supabase).
  */
+function normStoreIdDirect(raw: string | null | undefined): string {
+  const val = String(raw ?? '').trim().toUpperCase();
+  if (!val || ['UNASSIGNED', 'STORE', 'NONE', 'NULL', 'N/A', 'UNKNOWN', 'AUTO'].includes(val)) {
+    return '';
+  }
+  return val;
+}
+
+function canonicalIssueCodeDirect(issueType: string, text: string): string {
+  const raw = String(issueType ?? '').trim();
+  const code = (raw.includes(':') ? raw.split(':', 1)[0] : raw).trim().toUpperCase();
+  const isCold = /\b(freezer|chiller|refrigerat\w*|frozen|ice\s*cream|deep\s*freeze\w*|cold\s*chain|cold\s*room|melting|thawed)\b/i.test(text) &&
+    !/\b(ac|air\s*condition\w*|lift|elevator|lights?|lighting|weighing\s*scale|pos|card\s*machine|billing\s*machine|printer)\b/i.test(text);
+  if (code === 'IT11' && isCold) return 'IT10';
+  return code;
+}
+
 export async function savePredictionToSupabaseDirect(
   input: DirectSavePredictionInput
 ): Promise<DirectSavePredictionResult> {
@@ -161,16 +236,66 @@ export async function savePredictionToSupabaseDirect(
   }
   const client = supabase;
   const { data: sessionData } = await client.auth.getSession();
-  const userId = sessionData.session?.user?.id;
+  const userId = sessionData.session?.user?.id ?? null;
+
+  const normStore = normStoreIdDirect(input.store_id);
+  const canonCode = canonicalIssueCodeDirect(input.issue_type, input.feedback_text);
+  const isGroupable =
+    Boolean(normStore) &&
+    Boolean(canonCode) &&
+    !canonCode.startsWith('NI01') &&
+    !canonCode.startsWith('NI02') &&
+    !canonCode.startsWith('NI03') &&
+    !canonCode.startsWith('UNCERTAIN') &&
+    !canonCode.startsWith('MANUAL');
+  const storeGroupKey = isGroupable ? `${normStore}::${canonCode}` : null;
+
   if (!userId) {
-    return { savedToSupabase: false, storageError: 'Authentication session missing.', supabaseIds: null };
+    const { data: rpcData, error: rpcErr } = await client.rpc('submit_public_customer_feedback', {
+      p_feedback_text: input.feedback_text,
+      p_source: input.source,
+      p_source_type: input.source_type ?? input.source,
+      p_store_id: normStore || null,
+      p_region: input.region,
+      p_rating: null,
+      p_canonical_issue_id: canonCode || null,
+      p_store_group_key: storeGroupKey,
+      p_issue_type: input.issue_type,
+      p_severity: input.severity,
+      p_actionable: Number(input.actionable ?? 0),
+      p_department: input.department,
+      p_confidence: Number(input.confidence ?? 0.9),
+      p_priority: input.severity,
+      p_model_version: 'rt05-tfidf-v1',
+      p_prediction_status: 'success',
+      p_feedback_status: Number(input.actionable ?? 0) === 1 ? 'Routed' : 'Logged',
+      p_action_description: input.action_description,
+    });
+    if (!rpcErr && rpcData && typeof rpcData === 'object' && 'feedback_id' in rpcData) {
+      const payload = rpcData as { feedback_id: string; prediction_id?: string; action_id?: string | null };
+      return {
+        savedToSupabase: true,
+        storageError: null,
+        supabaseIds: {
+          feedback_id: String(payload.feedback_id),
+          prediction_id: String(payload.prediction_id ?? ''),
+          action_id: payload.action_id ? String(payload.action_id) : null,
+        },
+      };
+    }
+    return {
+      savedToSupabase: false,
+      storageError:
+        'Public customer submission requires running supabase/migrations/005_shared_store_feedback_rls.sql in Supabase (or signing in).',
+      supabaseIds: null,
+    };
   }
 
-  const fbBase = {
-    user_id: userId,
+  const fbBase: Record<string, unknown> = {
+    ...(userId ? { user_id: userId } : { user_id: null }),
     feedback_text: input.feedback_text,
     source: input.source,
-    store_id: input.store_id,
+    store_id: normStore || null,
     region: input.region,
   };
   let { data: fbRow, error: fbErr } = await client
@@ -179,9 +304,29 @@ export async function savePredictionToSupabaseDirect(
       ...fbBase,
       ...(input.submitter_role ? { submitter_role: input.submitter_role } : {}),
       ...(input.source_type ? { source_type: input.source_type } : {}),
+      canonical_issue_id: canonCode || null,
+      store_group_key: storeGroupKey,
     })
     .select('*')
     .single();
+
+  if (
+    fbErr &&
+    (fbErr.message.toLowerCase().includes('canonical_issue_id') ||
+      fbErr.message.toLowerCase().includes('store_group_key'))
+  ) {
+    const retry001 = await client
+      .from('feedback_records')
+      .insert({
+        ...fbBase,
+        ...(input.submitter_role ? { submitter_role: input.submitter_role } : {}),
+        ...(input.source_type ? { source_type: input.source_type } : {}),
+      })
+      .select('*')
+      .single();
+    fbRow = retry001.data;
+    fbErr = retry001.error;
+  }
 
   if (
     fbErr &&
@@ -257,8 +402,13 @@ export async function savePredictionToSupabaseDirect(
         if (String(act.assigned_department ?? '') !== input.department) return false;
         const p = predMap.get(String(act.prediction_id));
         const f = p ? fbMap.get(String(p.feedback_id)) : undefined;
+        const prevStore = normStoreIdDirect(f?.store_id as string | null | undefined);
+        if (storeGroupKey) {
+          const prevCanon = canonicalIssueCodeDirect(String(p?.issue_type ?? ''), String(f?.feedback_text ?? ''));
+          if (String(act.store_group_key ?? '') === storeGroupKey) return true;
+          return prevStore === normStore && prevCanon === canonCode;
+        }
         const prevText = String(f?.feedback_text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
-        const prevStore = String(f?.store_id ?? '').trim().toUpperCase();
         return prevText === normText && prevStore === normStore;
       });
       if (dup?.id != null) {
@@ -331,20 +481,27 @@ export async function savePredictionToSupabaseDirect(
 }
 
 /**
- * Fetch ONLY records belonging to the authenticated user directly from Supabase (RLS-enforced).
+ * Fetch store-level records permitted by RLS directly from Supabase.
+ * Customers are scoped to their own `user_id`; internal staff receive all store-level records.
  */
-export async function fetchUserRecordsFromSupabaseDirect(): Promise<RawSupabaseUserRecords | null> {
+export async function fetchUserRecordsFromSupabaseDirect(
+  userRole?: string
+): Promise<RawSupabaseUserRecords | null> {
   if (!supabase) return null;
   const { data: sessionData } = await supabase.auth.getSession();
   const userId = sessionData.session?.user?.id;
   if (!userId) return null;
 
-  const { data: fbRows, error: fbErr } = await supabase
+  const isCustomer = String(userRole ?? '').toLowerCase() === 'customer';
+  let fbQuery = supabase
     .from('feedback_records')
     .select('*')
-    .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(500);
+  if (isCustomer) {
+    fbQuery = fbQuery.eq('user_id', userId);
+  }
+  const { data: fbRows, error: fbErr } = await fbQuery;
 
   if (fbErr) {
     throw new Error(`Supabase feedback_records error: ${fbErr.message}`);
@@ -409,6 +566,7 @@ export interface ActionItemPatch {
   assigned_department?: string;
   assigned_to?: string;
   resolution_notes?: string;
+  grouped_action_ids?: string[];
 }
 
 /**
@@ -488,10 +646,13 @@ export async function updateSupabaseActionStatus(
     directPatch.action_description = desc;
   }
 
+  const targetIds = Array.from(
+    new Set([actionId, ...(patch.grouped_action_ids ?? [])].filter(Boolean))
+  );
   let { error } = await supabase
     .from('action_items')
     .update(directPatch)
-    .eq('id', actionId);
+    .in('id', targetIds);
 
   if (error) {
     const errLower = error.message.toLowerCase();
@@ -507,7 +668,7 @@ export async function updateSupabaseActionStatus(
       const retry = await supabase
         .from('action_items')
         .update(fallbackPatch)
-        .eq('id', actionId);
+        .in('id', targetIds);
       error = retry.error;
     }
   }

@@ -118,13 +118,22 @@ export function RegionalReportsPage({
 
   const summary = useMemo(() => {
     const confirmed = filteredFeedback.filter((f) => isConfirmedIssue(f.issueCategory, f.originalText));
+    const uniqueProblemKeys = new Set(
+      confirmed.map((f) => f.storeGroupKey ?? `SINGLE::${f.id}`)
+    );
     const urgent = confirmed.filter((f) => f.severity === 'High' || f.severity === 'Critical');
     const actionable = confirmed.filter((f) => f.actionable);
     const resolved = filteredActions.filter((a) => a.status === 'Resolved');
     const pending = filteredActions.filter((a) => a.status !== 'Resolved' && a.status !== 'Rejected');
+    const customerCount = filteredFeedback.filter(
+      (f) => (f.sourceGroup ?? (f.submitterRole === 'employee' || f.channel === 'Staff WhatsApp Notes' ? 'employee' : 'customer')) === 'customer'
+    ).length;
+    const employeeCount = filteredFeedback.length - customerCount;
     return {
       totalFeedback: filteredFeedback.length,
-      confirmedProblems: confirmed.length,
+      customerCount,
+      employeeCount,
+      confirmedProblems: uniqueProblemKeys.size,
       urgentProblems: urgent.length,
       actionableIssues: actionable.length,
       resolvedTasks: resolved.length,
@@ -365,12 +374,14 @@ export function RegionalReportsPage({
         <div className="surface-panel rounded-xl p-4">
           <div className="text-xs text-[#5A604D]">Feedback Received</div>
           <div className="text-2xl font-bold font-mono text-[#303329] mt-1">{summary.totalFeedback}</div>
-          <div className="text-[11px] text-[#5A604D] mt-0.5">Total messages in range</div>
+          <div className="text-[11px] text-[#5A604D] mt-0.5">
+            {summary.customerCount} Customer · {summary.employeeCount} Employee
+          </div>
         </div>
         <div className="surface-panel rounded-xl p-4">
-          <div className="text-xs text-[#5A604D]">Confirmed Problems</div>
+          <div className="text-xs text-[#5A604D]">Unique Store Problems</div>
           <div className="text-2xl font-bold font-mono text-[#303329] mt-1">{summary.confirmedProblems}</div>
-          <div className="text-[11px] text-[#5A604D] mt-0.5">Excludes praise &amp; uncertain</div>
+          <div className="text-[11px] text-[#5A604D] mt-0.5">Grouped per store &amp; issue</div>
         </div>
         <div className="surface-panel rounded-xl p-4">
           <div className="text-xs text-[#5A604D]">Urgent Problems</div>
@@ -565,8 +576,19 @@ export function RegionalReportsPage({
                 {filteredFeedback.map((f) => (
                   <div key={f.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <div className="min-w-0 space-y-0.5">
-                      <div className="font-mono text-[11px] text-[#5A604D]">
-                        <strong className="text-[#343D25]">{f.storeId || f.storeName || 'Store Unspecified'}</strong> · {f.region} · {f.date} · {f.issueCategory}
+                      <div className="font-mono text-[11px] text-[#5A604D] flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-sans text-[10px] font-bold ${
+                            (f.sourceLabel ?? (f.submitterRole === 'employee' || f.channel === 'Staff WhatsApp Notes' ? 'Employee' : 'Customer')) === 'Employee'
+                              ? 'bg-[#343D25] text-[#FAF7EC]'
+                              : 'bg-[#9CA764]/25 text-[#20251C]'
+                          }`}
+                        >
+                          {f.sourceLabel ?? (f.submitterRole === 'employee' || f.channel === 'Staff WhatsApp Notes' ? 'Employee' : 'Customer')}
+                        </span>
+                        <span>
+                          <strong className="text-[#343D25]">{f.storeId || f.storeName || 'Store Identification Required'}</strong> · {f.region} · {f.date} · {f.issueCategory}
+                        </span>
                       </div>
                       <div className="text-[#303329]">&ldquo;{f.originalText}&rdquo;</div>
                     </div>

@@ -101,6 +101,15 @@ export function DeduplicationVisualizer({
           <h4 className="text-sm font-semibold text-[#303329] mt-1">{activeCluster.canonicalIssue}</h4>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-[#5A604D]">
             <SeverityText severity={activeCluster.severity} />
+            {activeCluster.combinedPriority && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1">
+                  <span>Priority:</span>
+                  <SeverityText severity={activeCluster.combinedPriority} showIcon={false} />
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>{activeCluster.department}</span>
             <span aria-hidden="true">·</span>
@@ -121,7 +130,10 @@ export function DeduplicationVisualizer({
           <div>
             <div className="text-xs text-[#5A604D]">Sources</div>
             <div className="text-xs text-[#303329] mt-1 leading-relaxed">
-              {activeCluster.channels.join(' · ')}
+              {typeof activeCluster.customerReportCount === 'number' &&
+              typeof activeCluster.employeeReportCount === 'number'
+                ? `${activeCluster.customerReportCount} Customer · ${activeCluster.employeeReportCount} Employee`
+                : activeCluster.channels.join(' · ')}
             </div>
           </div>
         </div>
@@ -170,9 +182,20 @@ export function DeduplicationVisualizer({
                 className="py-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3 items-start hover:bg-[#F1E8C7]/45 transition-colors"
               >
                 <div className="lg:col-span-3">
-                  <div className="text-xs font-semibold text-[#303329]">{src.channel}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        src.reporterType === 'Employee' || src.reporterType === 'Store Staff'
+                          ? 'bg-[#343D25] text-[#FAF7EC]'
+                          : 'bg-[#9CA764]/25 text-[#20251C]'
+                      }`}
+                    >
+                      {src.reporterType === 'Store Staff' ? 'Employee' : src.reporterType}
+                    </span>
+                    <span className="text-xs font-semibold text-[#303329]">{src.sourceDetail || src.channel}</span>
+                  </div>
                   <div className="text-xs text-[#5A604D] mt-0.5">
-                    {src.reporterType} · <span className="font-mono">{src.id}</span>
+                    <span className="font-mono">{src.id}</span>
                   </div>
                   <div className="text-xs text-[#5A604D] font-mono tabular-nums mt-0.5">
                     {src.timestamp} · {src.language}

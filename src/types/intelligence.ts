@@ -1,6 +1,5 @@
 export type NavPageId =
   | 'overview'
-  | 'feedback'
   | 'employee-feedback'
   | 'issues'
   | 'emerging'
@@ -13,6 +12,7 @@ export type UserRole = 'customer' | 'employee' | 'manager';
 export type SubmitterRole = 'customer' | 'employee' | 'imported' | 'unknown';
 
 export type RegionId = 'all' | 'south' | 'west' | 'north' | 'east' | 'central';
+export type StoreRegion = Exclude<RegionId, 'all'> | 'unassigned';
 
 export type DateRangeId = '7d' | '14d' | '30d' | 'qtr';
 
@@ -69,6 +69,21 @@ export interface EmailNotificationInfo {
   duplicatePrevented?: boolean;
 }
 
+export interface SupportingFeedbackItem {
+  id: string;
+  sourceGroup: 'customer' | 'employee';
+  sourceLabel: 'Customer' | 'Employee';
+  sourceDetail: string;
+  channel: FeedbackChannel;
+  originalText: string;
+  timestamp: string;
+  date: string;
+  severity: Severity;
+  confidence: number;
+  issueCategory: string;
+  emailNotification?: EmailNotificationInfo | null;
+}
+
 export interface FeedbackEntry {
   id: string;
   timestamp: string;
@@ -76,13 +91,19 @@ export interface FeedbackEntry {
   channel: FeedbackChannel;
   submitterRole?: SubmitterRole;
   sourceType?: string;
+  sourceGroup?: 'customer' | 'employee';
+  sourceLabel?: 'Customer' | 'Employee';
+  sourceDetail?: string;
   storeId: string;
   storeName: string;
-  region: Exclude<RegionId, 'all'>;
+  storeIdentificationRequired?: boolean;
+  region: StoreRegion;
   language: LanguageCode;
   originalText: string;
   normalizedText: string;
   issueCategory: string;
+  canonicalIssueId?: string;
+  storeGroupKey?: string | null;
   department: Department;
   assignedDepartment?: Department | null;
   assignedOwner?: string;
@@ -90,6 +111,12 @@ export interface FeedbackEntry {
   actionId?: string | null;
   actionStatus?: ActionStatus | null;
   severity: Severity;
+  combinedPriority?: Severity;
+  combinedPriorityScore?: number;
+  priorityRationale?: string;
+  groupCustomerCount?: number;
+  groupEmployeeCount?: number;
+  groupTotalCount?: number;
   actionable: boolean;
   verified: boolean;
   confidence: number; // 0-100
@@ -104,9 +131,13 @@ export interface IssueCategory {
   name: string;
   department: Department;
   reports: number;
+  customerReports?: number;
+  employeeReports?: number;
+  uniqueStoreIncidents?: number;
   previousReports: number;
   affectedStores: number;
   severity: Severity;
+  combinedPriority?: Severity;
   actionabilityPct: number;
   weeklyTrendPct: number;
   sparkline: number[];
@@ -115,6 +146,7 @@ export interface IssueCategory {
   evidenceQuotes: {
     storeId: string;
     channel: FeedbackChannel;
+    sourceLabel?: string;
     quote: string;
     normalized?: string;
     date: string;
@@ -130,12 +162,16 @@ export interface EmergingAlert {
   storeId: string;
   storeName: string;
   city: string;
-  region: Exclude<RegionId, 'all'>;
+  region: StoreRegion;
   issueName: string;
   previousWeekCount: number;
   currentWeekCount: number;
   increasePct: number;
   severity: Severity;
+  combinedPriority?: Severity;
+  combinedPriorityScore?: number;
+  customerReportCount?: number;
+  employeeReportCount?: number;
   status: 'Emerging' | 'Accelerating' | 'Escalated';
   anomalyScore: number; // 0-100
   firstDetectedDate: string;
@@ -146,6 +182,7 @@ export interface EmergingAlert {
   dailySeries: { day: string; reports: number; baseline: number }[];
   evidenceSnippets: {
     channel: FeedbackChannel;
+    sourceLabel?: string;
     language: LanguageCode;
     original: string;
     normalized: string;
@@ -161,9 +198,14 @@ export interface DeduplicatedCluster {
   canonicalIssue: string;
   storeId: string;
   storeName: string;
-  region: Exclude<RegionId, 'all'>;
+  region: StoreRegion;
   department: Department;
   severity: Severity;
+  combinedPriority?: Severity;
+  combinedPriorityScore?: number;
+  priorityRationale?: string;
+  customerReportCount?: number;
+  employeeReportCount?: number;
   matchedCount: number;
   similarityConfidence: number;
   firstReportedAt: string;
@@ -173,6 +215,7 @@ export interface DeduplicatedCluster {
     id: string;
     channel: FeedbackChannel;
     reporterType: string;
+    sourceDetail?: string;
     language: LanguageCode;
     originalText: string;
     normalizedText: string;
@@ -183,24 +226,35 @@ export interface DeduplicatedCluster {
 
 export interface ActionItem {
   id: string;
+  groupedActionIds?: string[];
+  storeGroupKey?: string | null;
   issueTitle: string;
   description: string;
   storeId: string;
   storeName: string;
-  region: Exclude<RegionId, 'all'>;
+  storeIdentificationRequired?: boolean;
+  region: StoreRegion;
   severity: Severity;
+  combinedPriority?: Severity;
+  combinedPriorityScore?: number;
+  priorityRationale?: string;
+  impactScope?: string;
   department: Department;
   assignedOwner: string;
   escalationStatus: 'Mandatory Escalation' | 'Escalated' | 'Standard Queue' | 'Verification Hold';
   status: ActionStatus;
   createdAt: string;
   updatedAt: string;
+  latestReportedAt?: string;
   confidence: number;
   verified: boolean;
   policyFlag: PolicyFlag;
   mergedIncidentId?: string;
+  customerReportCount?: number;
+  employeeReportCount?: number;
   evidenceCount: number;
   evidenceSummary: string[];
+  supportingFeedback?: SupportingFeedbackItem[];
   recommendedAction: string;
   reviewedBy?: string;
   resolutionNotes?: string;

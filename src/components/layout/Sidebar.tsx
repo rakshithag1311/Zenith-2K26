@@ -11,7 +11,6 @@ import {
   GitPullRequest,
   LayoutDashboard,
   LogOut,
-  MessageSquareText,
   Radar,
   Settings,
   X,
@@ -41,12 +40,11 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: NavPageId; label: string; description: string; Icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Overview', description: 'Store summary, quick AI analysis, and workflow', Icon: LayoutDashboard },
-  { id: 'feedback', label: 'Customer Feedback', description: 'Submit and browse reviews, app ratings, and call transcripts', Icon: MessageSquareText },
-  { id: 'employee-feedback', label: 'Employee Feedback', description: 'Report store shift notes and operational issues', Icon: ClipboardList },
+  { id: 'employee-feedback', label: 'Employee Feedback', description: 'Unified store workspace for customer & employee feedback', Icon: ClipboardList },
   { id: 'issues', label: 'Problem Categories', description: 'Explore store issues grouped by category and team', Icon: Compass },
   { id: 'emerging', label: 'Rising Problems', description: 'Spot sudden store problem spikes early', Icon: Radar },
   { id: 'regional', label: 'Store Reports', description: 'View weekly summaries across store regions', Icon: FileBarChart2 },
-  { id: 'actions', label: 'Take Action', description: 'Assign owners and track resolution tasks', Icon: GitPullRequest },
+  { id: 'actions', label: 'Take Action', description: 'Assign owners and track unified store resolution tasks', Icon: GitPullRequest },
   { id: 'performance', label: 'AI Performance', description: 'Check AI accuracy and evaluation metrics', Icon: BarChart3 },
   { id: 'settings', label: 'Settings', description: 'Manage stores, routing rules, and languages', Icon: Settings },
 ];
@@ -72,7 +70,7 @@ export function Sidebar({
   const [notifOpen, setNotifOpen] = useState(false);
 
   const visibleNavItems = NAV_ITEMS.filter((item) => {
-    if (userRole === 'customer') return item.id === 'feedback';
+    if (userRole === 'customer') return false;
     if (userRole === 'employee') return item.id === 'employee-feedback' || item.id === 'actions';
     return true;
   });

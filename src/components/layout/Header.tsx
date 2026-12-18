@@ -32,29 +32,25 @@ const PAGE_TITLES: Record<NavPageId, { title: string; subtitle: string }> = {
     title: 'Overview',
     subtitle: 'See what customers and staff are saying and what to fix first.',
   },
-  feedback: {
-    title: 'Customer Feedback',
-    subtitle: 'Add feedback and see what AI found in it.',
-  },
   'employee-feedback': {
     title: 'Employee Feedback',
-    subtitle: 'Report store shift notes, stock shortages, and equipment issues.',
+    subtitle: 'Unified store workspace combining customer reviews, staff shift notes, and AI priorities.',
   },
   issues: {
     title: 'Problem Categories',
-    subtitle: 'See the types of problems and how many reports each has.',
+    subtitle: 'See the types of problems and combined customer + employee reports.',
   },
   emerging: {
     title: 'Rising Problems',
-    subtitle: 'See problems that are growing fast at a store.',
+    subtitle: 'See problems that are growing fast across customer and staff reports at a store.',
   },
   regional: {
     title: 'Store Reports',
-    subtitle: 'See a weekly summary of top problems by region.',
+    subtitle: 'See a weekly summary of top problems by store and region.',
   },
   actions: {
     title: 'Take Action',
-    subtitle: 'Assign problems to teams and track progress.',
+    subtitle: 'Track unified store issues, combined priority, and team resolution progress.',
   },
   performance: {
     title: 'AI Performance',

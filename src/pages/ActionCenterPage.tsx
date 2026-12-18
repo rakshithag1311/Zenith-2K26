@@ -454,7 +454,7 @@ export function ActionCenterPage({
             </p>
             <p className="text-xs text-[#5A604D] max-w-md mx-auto">
               {items.length === 0
-                ? 'Analyse actionable customer feedback on Overview to create department tasks automatically, or add a manual store task.'
+                ? 'Analyse actionable customer or employee feedback on Overview or Employee Feedback to create unified store tasks automatically.'
                 : 'Clear your search or filters to view other tasks.'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -502,21 +502,42 @@ export function ActionCenterPage({
                   className="surface-panel rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-[#9CA764] transition-colors"
                 >
                   <div className="space-y-2.5">
-                    {/* Store, Region, Date & Origin Badge */}
+                    {/* Store, Region, Latest Reported Time & Severity / Combined Priority */}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#5A604D]">
-                        <span className="text-[#303329] font-semibold">
-                          {item.storeId || item.storeName || 'Store Unspecified'}
-                        </span>
+                        {item.storeId ? (
+                          <span className="text-[#303329] font-semibold">
+                            {item.storeId}
+                            {item.storeName && item.storeName !== `Store ${item.storeId}` ? ` · ${item.storeName}` : ''}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full font-sans font-semibold bg-[#B86A1B]/12 text-[#8D4F12] border border-[#B86A1B]/25">
+                            Store Identification Required
+                          </span>
+                        )}
                         <span>·</span>
                         <span className="font-sans capitalize">{item.region} Region</span>
                         <span>·</span>
-                        <span>Received {item.createdAt || 'Recently'}</span>
+                        <span>Latest {item.latestReportedAt || item.createdAt || 'Recently'}</span>
                       </div>
-                      <SeverityText severity={item.severity} />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-[11px]">
+                          <span className="text-[#5A604D]">Severity:</span>
+                          <SeverityText severity={item.severity} />
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FAF7EC] border border-[#DCE2C4] text-[11px]">
+                          <span className="text-[#5A604D]">Combined Priority:</span>
+                          <SeverityText severity={item.combinedPriority ?? item.severity} showIcon={false} />
+                          {typeof item.combinedPriorityScore === 'number' && (
+                            <span className="font-mono text-[#5A604D]">
+                              ({Math.round(item.combinedPriorityScore)})
+                            </span>
+                          )}
+                        </span>
+                      </div>
                     </div>
 
-                    {/* Issue Category + AI vs Manual Badge */}
+                    {/* Issue Category + Unified / Manual Badge */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-[11px] text-[#5A604D]">Identified Problem / Category</div>
@@ -532,18 +553,54 @@ export function ActionCenterPage({
                         }`}
                       >
                         {item.isManual ? <Wrench className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
-                        <span>{item.isManual ? 'Manual Store Task' : 'AI-Routed Task'}</span>
+                        <span>
+                          {item.isManual
+                            ? 'Manual Store Task'
+                            : item.mergedIncidentId
+                              ? `Unified Store Issue (${item.evidenceCount} reports)`
+                              : 'AI-Routed Task'}
+                        </span>
                       </span>
                     </div>
 
-                    {/* Original Feedback */}
-                    <div className="p-2.5 rounded-lg bg-[#F1E8C7]/55 border border-[#DCE2C4]">
-                      <div className="text-[11px] font-medium text-[#5A604D] mb-0.5">
-                        {item.isManual ? 'Manager Task Details' : 'Original Feedback'}
+                    {/* Supporting Customer & Employee Report Counts */}
+                    {!item.isManual && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="px-2 py-0.5 rounded-full bg-[#9CA764]/20 border border-[#9CA764]/45 text-[#20251C] font-semibold">
+                          Customer Reports: {item.customerReportCount ?? 0}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-[#343D25] text-[#FAF7EC] font-semibold">
+                          Employee Reports: {item.employeeReportCount ?? 0}
+                        </span>
+                        {item.priorityRationale && (
+                          <span className="text-[#5A604D]">{item.priorityRationale}</span>
+                        )}
                       </div>
-                      <p className="text-xs text-[#303329] line-clamp-2 leading-relaxed">
-                        &ldquo;{item.description}&rdquo;
-                      </p>
+                    )}
+
+                    {/* Original Supporting Feedback */}
+                    <div className="p-2.5 rounded-lg bg-[#F1E8C7]/55 border border-[#DCE2C4] space-y-1">
+                      <div className="text-[11px] font-medium text-[#5A604D]">
+                        {item.isManual ? 'Manager Task Details' : `Supporting Feedback (${item.evidenceCount} report${item.evidenceCount === 1 ? '' : 's'})`}
+                      </div>
+                      {item.evidenceSummary && item.evidenceSummary.length > 1 ? (
+                        <ul className="space-y-1 text-xs text-[#303329]">
+                          {item.evidenceSummary.slice(0, 2).map((line, idx) => (
+                            <li key={idx} className="line-clamp-1 leading-relaxed">
+                              {line}
+                            </li>
+                          ))}
+                          {item.evidenceSummary.length > 2 && (
+                            <li className="text-[11px] text-[#5A604D] font-medium">
+                              +{item.evidenceSummary.length - 2} more supporting report(s) — open Details &amp; Notes
+                            </li>
+                          )}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-[#303329] line-clamp-2 leading-relaxed">
+                          &ldquo;{item.description}&rdquo;
+                        </p>
+                      )}
                     </div>
 
                     {/* Department & Recommended Action */}
@@ -694,11 +751,11 @@ export function ActionCenterPage({
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Add Manual Store Task"
-        subtitle="Create a task directly for a store issue that did not come from customer feedback"
+        subtitle="Create a task directly for a store issue not yet captured in feedback"
       >
         <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
           <div className="p-3 rounded-lg bg-[#F1E8C7]/70 border border-[#DCE2C4] text-[#5A604D] leading-relaxed">
-            <strong className="text-[#303329]">What is a manual store task?</strong> A task created directly by a manager for an in-store problem that did not come from customer feedback — for example: <em>&ldquo;Inspect the freezer in Store HYD-024.&rdquo;</em>
+            <strong className="text-[#303329]">What is a manual store task?</strong> A task created directly by a staff lead or manager for an in-store problem — for example: <em>&ldquo;Inspect the freezer in Store HYD-024.&rdquo;</em>
           </div>
 
           <div>
@@ -845,11 +902,54 @@ export function ActionCenterPage({
       >
         {selectedItem && (
           <div className="space-y-6">
-            <div className="p-3.5 rounded-lg bg-[#F1E8C7]/60 border border-[#DCE2C4]">
-              <div className="text-[11px] font-medium text-[#5A604D] mb-1">
-                {selectedItem.isManual ? 'Manager Task Description' : 'Original Feedback'}
+            <div className="p-3.5 rounded-lg bg-[#F1E8C7]/60 border border-[#DCE2C4] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-medium text-[#5A604D]">
+                  {selectedItem.isManual
+                    ? 'Manager Task Description'
+                    : `Supporting Customer & Employee Feedback (${selectedItem.supportingFeedback?.length || selectedItem.evidenceCount})`}
+                </div>
+                {!selectedItem.isManual && (
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="px-2 py-0.5 rounded-full bg-[#9CA764]/20 border border-[#9CA764]/45 text-[#20251C] font-semibold">
+                      Customer: {selectedItem.customerReportCount ?? 0}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#343D25] text-[#FAF7EC] font-semibold">
+                      Employee: {selectedItem.employeeReportCount ?? 0}
+                    </span>
+                  </div>
+                )}
               </div>
-              <p className="text-sm text-[#303329] leading-relaxed">{selectedItem.description}</p>
+
+              {selectedItem.supportingFeedback && selectedItem.supportingFeedback.length > 0 ? (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {selectedItem.supportingFeedback.map((sf) => (
+                    <div
+                      key={sf.id}
+                      className="p-2.5 rounded-lg bg-[#FAF7EC] border border-[#DCE2C4] space-y-1 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-bold ${
+                              sf.sourceLabel === 'Employee'
+                                ? 'bg-[#343D25] text-[#FAF7EC]'
+                                : 'bg-[#9CA764]/25 text-[#20251C] border border-[#9CA764]/50'
+                            }`}
+                          >
+                            {sf.sourceLabel}
+                          </span>
+                          <span className="text-[#5A604D] font-medium">{sf.sourceDetail}</span>
+                        </div>
+                        <span className="font-mono text-[#5A604D]">{sf.timestamp}</span>
+                      </div>
+                      <p className="text-[#303329] leading-relaxed">&ldquo;{sf.originalText}&rdquo;</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-[#303329] leading-relaxed">{selectedItem.description}</p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 py-4 border-y border-[#DCE2C4] text-xs">
@@ -860,15 +960,20 @@ export function ActionCenterPage({
                 </div>
               </div>
               <div>
-                <div className="text-[#5A604D] text-[11px]">Status</div>
-                <div className="mt-1">
-                  <ActionStatusText status={selectedItem.status} />
+                <div className="text-[#5A604D] text-[11px]">Combined Priority</div>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <SeverityText severity={selectedItem.combinedPriority ?? selectedItem.severity} />
+                  {typeof selectedItem.combinedPriorityScore === 'number' && (
+                    <span className="font-mono text-[11px] text-[#5A604D]">
+                      ({Math.round(selectedItem.combinedPriorityScore)}/100)
+                    </span>
+                  )}
                 </div>
               </div>
               <div>
-                <div className="text-[#5A604D] text-[11px]">Source</div>
-                <div className="text-[#303329] font-semibold mt-1">
-                  {selectedItem.isManual ? 'Manual Store Task' : 'AI Feedback Analysis'}
+                <div className="text-[#5A604D] text-[11px]">Status</div>
+                <div className="mt-1">
+                  <ActionStatusText status={selectedItem.status} />
                 </div>
               </div>
               <div>
@@ -876,9 +981,9 @@ export function ActionCenterPage({
                 <div className="text-[#303329] font-medium mt-1">{selectedItem.assignedOwner}</div>
               </div>
               <div>
-                <div className="text-[#5A604D] text-[11px]">Date Received</div>
+                <div className="text-[#5A604D] text-[11px]">Latest Reported</div>
                 <div className="font-mono tabular-nums text-[#5A604D] mt-1">
-                  {selectedItem.createdAt}
+                  {selectedItem.latestReportedAt || selectedItem.createdAt}
                 </div>
               </div>
               <div>
@@ -888,6 +993,13 @@ export function ActionCenterPage({
                 </div>
               </div>
             </div>
+
+            {selectedItem.priorityRationale && (
+              <div className="p-3 rounded-lg bg-[#F1E8C7]/55 border border-[#DCE2C4] text-xs text-[#303329]">
+                <span className="font-semibold text-[#343D25]">Combined Priority Factors: </span>
+                {selectedItem.priorityRationale}
+              </div>
+            )}
 
             {selectedItem.emailNotification && (
               <div className="p-3.5 rounded-lg bg-[#FAF7EC] border border-[#DCE2C4] flex flex-wrap items-center justify-between gap-2">

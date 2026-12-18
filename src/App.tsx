@@ -16,12 +16,12 @@ import { supabase } from './lib/supabaseClient';
 import { ActionCenterPage } from './pages/ActionCenterPage';
 import { EmergingAlertsPage } from './pages/EmergingAlertsPage';
 import { EmployeeFeedbackPage } from './pages/EmployeeFeedbackPage';
-import { FeedbackIntelligencePage } from './pages/FeedbackIntelligencePage';
 import { IssueExplorerPage } from './pages/IssueExplorerPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PerformanceAccuracyPage } from './pages/PerformanceAccuracyPage';
 import { RegionalReportsPage } from './pages/RegionalReportsPage';
 import { SettingsPage, SettingsTab } from './pages/SettingsPage';
+import { TestMLPredictionPanel } from './components/overview/TestMLPredictionPanel';
 import {
   clearIntelligenceCache,
   downloadTextFile,
@@ -198,9 +198,7 @@ export default function App() {
     fetchAuthRole().then(({ role }) => {
       if (!active) return;
       setUserRole(role);
-      if (role === 'customer') {
-        setActivePage('feedback');
-      } else if (role === 'employee') {
+      if (role === 'employee') {
         setActivePage('employee-feedback');
       }
     });
@@ -402,7 +400,7 @@ export default function App() {
           setOnboardingJustCompleted(data);
           setRegion(data.primaryRegion);
           if (goToFeedback) {
-            setActivePage('feedback');
+            setActivePage('employee-feedback');
           } else {
             setActivePage('overview');
           }
@@ -436,6 +434,18 @@ export default function App() {
 
   const handleEscalateEmergingAlert = (alert: EmergingAlert) => {
     if (escalatedAlertIds.includes(alert.id)) return;
+    const existingOpen = actionItems.find(
+      (a) =>
+        a.status !== 'Resolved' &&
+        a.status !== 'Rejected' &&
+        a.storeId.toUpperCase() === alert.storeId.toUpperCase() &&
+        a.issueTitle.toLowerCase().includes(alert.issueName.split(':').pop()?.trim().toLowerCase() ?? alert.issueName.toLowerCase())
+    );
+    if (existingOpen) {
+      setEscalatedAlertIds((prev) => [...prev, alert.id]);
+      showToast(`Linked ${alert.storeId} (${alert.issueName}) to existing Take Action task.`);
+      return;
+    }
     setEscalatedAlertIds((prev) => [...prev, alert.id]);
 
     const newId = `LOCAL-${Date.now()}`;
@@ -447,17 +457,22 @@ export default function App() {
       storeName: alert.storeName,
       region: alert.region,
       severity: alert.severity,
+      combinedPriority: alert.combinedPriority ?? alert.severity,
+      combinedPriorityScore: alert.combinedPriorityScore,
+      customerReportCount: alert.customerReportCount ?? 0,
+      employeeReportCount: alert.employeeReportCount ?? 0,
       department: alert.suggestedDepartment,
       assignedOwner: `${alert.suggestedDepartment} Lead`,
       escalationStatus: alert.policyFlag ? 'Mandatory Escalation' : 'Escalated',
       status: 'Pending',
       createdAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
       updatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+      latestReportedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
       confidence: Math.round(alert.anomalyScore),
       verified: true,
       policyFlag: alert.policyFlag,
       evidenceCount: alert.evidenceSnippets.length,
-      evidenceSummary: alert.evidenceSnippets.map((e) => `${e.channel}: ${e.normalized}`),
+      evidenceSummary: alert.evidenceSnippets.map((e) => `${e.sourceLabel ?? e.channel}: ${e.normalized}`),
       recommendedAction: alert.escalationRecommendation,
     };
     setExtraActions((prev) => [newAction, ...prev]);
@@ -465,16 +480,33 @@ export default function App() {
   };
 
   const handleRouteIssueCategory = (issue: IssueCategory) => {
+    const leadStore = issue.sampleStoreIds[0] ?? '';
+    const existingOpen = actionItems.find(
+      (a) =>
+        a.status !== 'Resolved' &&
+        a.status !== 'Rejected' &&
+        (!leadStore || a.storeId.toUpperCase() === leadStore.toUpperCase()) &&
+        (a.issueTitle.toUpperCase().startsWith(issue.id.toUpperCase()) ||
+          a.issueTitle.toLowerCase().includes(issue.name.toLowerCase()))
+    );
+    if (existingOpen) {
+      showToast(`An open Take Action task already tracks ${issue.name}.`);
+      setActivePage('actions');
+      return;
+    }
+
     const newId = `LOCAL-${Date.now()}`;
-    const leadStore = issue.sampleStoreIds[0] ?? 'STORE';
     const newAction: ActionItem = {
       id: newId,
-      issueTitle: issue.name,
+      issueTitle: `${issue.id}: ${issue.name}`,
       description: `Routed from Problem Categories (${issue.reports} report(s) in your workspace).`,
       storeId: leadStore,
-      storeName: `Store ${leadStore}`,
-      region: 'south',
+      storeName: leadStore ? `Store ${leadStore}` : 'Store Unspecified',
+      region: leadStore ? 'south' : 'unassigned',
       severity: issue.severity,
+      combinedPriority: issue.combinedPriority ?? issue.severity,
+      customerReportCount: issue.customerReports ?? 0,
+      employeeReportCount: issue.employeeReports ?? 0,
       department: issue.department,
       assignedOwner: `${issue.department} Lead`,
       escalationStatus: issue.policyMandatoryHigh ? 'Mandatory Escalation' : 'Standard Queue',
@@ -485,7 +517,7 @@ export default function App() {
       verified: true,
       policyFlag: issue.policyMandatoryHigh ? 'Hygiene' : null,
       evidenceCount: issue.evidenceQuotes.length,
-      evidenceSummary: issue.evidenceQuotes.map((q) => `${q.storeId} · ${q.channel}: "${q.quote}"`),
+      evidenceSummary: issue.evidenceQuotes.map((q) => `${q.storeId} · ${q.sourceLabel ?? q.channel}: "${q.quote}"`),
       recommendedAction: `Review with ${issue.department} team.`,
     };
     setExtraActions((prev) => [newAction, ...prev]);
@@ -510,7 +542,11 @@ export default function App() {
     }));
 
     if (isSupabaseBacked(id)) {
-      void updateSupabaseActionStatus(id, { status: nextStatus, assigned_to: owner }).then((res) => {
+      void updateSupabaseActionStatus(id, {
+        status: nextStatus,
+        assigned_to: owner,
+        grouped_action_ids: item?.groupedActionIds,
+      }).then((res) => {
         if (res.ok) {
           window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
         } else if (res.error) {
@@ -551,7 +587,10 @@ export default function App() {
     }));
 
     if (isSupabaseBacked(id)) {
-      void updateSupabaseActionStatus(id, targetStatus).then((res) => {
+      void updateSupabaseActionStatus(id, {
+        status: targetStatus,
+        grouped_action_ids: item?.groupedActionIds,
+      }).then((res) => {
         if (res.ok) {
           showToast('Saved review status to Supabase.');
           window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
@@ -584,6 +623,7 @@ export default function App() {
   };
 
   const handleSaveNotes = (id: string, notes: string) => {
+    const item = actionItems.find((a) => a.id === id);
     setLocalActionOverrides((prev) => ({
       ...prev,
       [id]: {
@@ -594,7 +634,10 @@ export default function App() {
     }));
 
     if (isSupabaseBacked(id)) {
-      void updateSupabaseActionStatus(id, { resolution_notes: notes }).then((res) => {
+      void updateSupabaseActionStatus(id, {
+        resolution_notes: notes,
+        grouped_action_ids: item?.groupedActionIds,
+      }).then((res) => {
         if (res.ok) {
           showToast('Saved resolution note to Supabase.');
           window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
@@ -608,6 +651,7 @@ export default function App() {
   };
 
   const handleUpdateStatus = (id: string, status: ActionStatus) => {
+    const item = actionItems.find((a) => a.id === id);
     setLocalActionOverrides((prev) => ({
       ...prev,
       [id]: {
@@ -618,7 +662,10 @@ export default function App() {
     }));
 
     if (isSupabaseBacked(id)) {
-      void updateSupabaseActionStatus(id, status).then((res) => {
+      void updateSupabaseActionStatus(id, {
+        status,
+        grouped_action_ids: item?.groupedActionIds,
+      }).then((res) => {
         if (res.ok) {
           showToast(`Saved status "${status}" to Supabase.`);
           window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
@@ -683,79 +730,77 @@ export default function App() {
         />
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1600px] w-full mx-auto">
-          {activePage === 'overview' && (
-            <OverviewPage
-              metrics={metrics}
-              loading={metricsLoading}
-              region={region}
-              userName={userName}
-              businessSummary={businessSummary}
-              onSelectRegion={setRegion}
-              onNavigate={(p) => (p === 'settings' ? openSettings('departments') : setActivePage(p))}
-            />
-          )}
+          {userRole === 'customer' ? (
+            <TestMLPredictionPanel mode="customer" userRole="customer" />
+          ) : (
+            <>
+              {activePage === 'overview' && (
+                <OverviewPage
+                  metrics={metrics}
+                  loading={metricsLoading}
+                  region={region}
+                  userName={userName}
+                  businessSummary={businessSummary}
+                  onSelectRegion={setRegion}
+                  onNavigate={(p) => (p === 'settings' ? openSettings('departments') : setActivePage(p))}
+                />
+              )}
 
-          {activePage === 'feedback' && (
-            <FeedbackIntelligencePage
-              globalRegion={region}
-              userRole={userRole}
-              onNavigate={(p) => (p === 'settings' ? openSettings('departments') : setActivePage(p))}
-            />
-          )}
+              {activePage === 'employee-feedback' && (
+                <EmployeeFeedbackPage
+                  globalRegion={region}
+                  userRole={userRole}
+                  onNavigate={(p) => (p === 'settings' ? openSettings('departments') : setActivePage(p))}
+                />
+              )}
 
-          {activePage === 'employee-feedback' && (
-            <EmployeeFeedbackPage
-              globalRegion={region}
-              userRole={userRole}
-              onNavigate={(p) => (p === 'settings' ? openSettings('departments') : setActivePage(p))}
-            />
-          )}
+              {activePage === 'issues' && (
+                <IssueExplorerPage
+                  globalRegion={region}
+                  dateRange={dateRange}
+                  onRouteIssueToAction={handleRouteIssueCategory}
+                  onNavigateOverview={() => setActivePage('overview')}
+                />
+              )}
 
-          {activePage === 'issues' && (
-            <IssueExplorerPage
-              globalRegion={region}
-              dateRange={dateRange}
-              onRouteIssueToAction={handleRouteIssueCategory}
-              onNavigateOverview={() => setActivePage('overview')}
-            />
-          )}
+              {activePage === 'emerging' && (
+                <EmergingAlertsPage
+                  globalRegion={region}
+                  escalatedAlertIds={escalatedAlertIds}
+                  onEscalateAlert={handleEscalateEmergingAlert}
+                  onNavigateIssues={() => setActivePage('issues')}
+                  onNavigateActions={() => setActivePage('actions')}
+                />
+              )}
 
-          {activePage === 'emerging' && (
-            <EmergingAlertsPage
-              globalRegion={region}
-              escalatedAlertIds={escalatedAlertIds}
-              onEscalateAlert={handleEscalateEmergingAlert}
-              onNavigateIssues={() => setActivePage('issues')}
-              onNavigateActions={() => setActivePage('actions')}
-            />
-          )}
+              {activePage === 'regional' && (
+                <RegionalReportsPage globalRegion={region} dateRange={dateRange} onNotify={showToast} />
+              )}
 
-          {activePage === 'regional' && (
-            <RegionalReportsPage globalRegion={region} dateRange={dateRange} onNotify={showToast} />
-          )}
+              {activePage === 'actions' && (
+                <ActionCenterPage
+                  globalRegion={region}
+                  items={actionItems}
+                  loading={userDashboard.bundleLoading}
+                  userName={userName}
+                  onAssignOwner={handleAssignOwner}
+                  onEscalate={handleEscalateAction}
+                  onUpdateStatus={handleUpdateStatus}
+                  onSaveNotes={handleSaveNotes}
+                  onCreateTask={handleCreateTask}
+                  onNavigateOverview={() => setActivePage('overview')}
+                  onOpenSettings={userRole === 'manager' ? () => openSettings('departments') : undefined}
+                />
+              )}
 
-          {activePage === 'actions' && (
-            <ActionCenterPage
-              globalRegion={region}
-              items={actionItems}
-              loading={userDashboard.bundleLoading}
-              userName={userName}
-              onAssignOwner={handleAssignOwner}
-              onEscalate={handleEscalateAction}
-              onUpdateStatus={handleUpdateStatus}
-              onSaveNotes={handleSaveNotes}
-              onCreateTask={handleCreateTask}
-              onNavigateOverview={() => setActivePage('overview')}
-              onOpenSettings={userRole === 'manager' ? () => openSettings('departments') : undefined}
-            />
-          )}
+              {activePage === 'performance' && (
+                <PerformanceAccuracyPage globalRegion={region} dateRange={dateRange} />
+              )}
 
-          {activePage === 'performance' && (
-            <PerformanceAccuracyPage globalRegion={region} dateRange={dateRange} />
-          )}
-
-          {activePage === 'settings' && (
-            <SettingsPage onNotify={showToast} initialTab={settingsTab} />
+              {activePage === 'settings' && (
+                <SettingsPage onNotify={showToast} initialTab={settingsTab} />
+              )}
+            </>
           )}
         </main>
       </div>

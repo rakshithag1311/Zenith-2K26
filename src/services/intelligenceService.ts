@@ -10,6 +10,7 @@ import {
   STORE_MAP_NODES,
 } from '../data/mockIntelligenceData';
 import { supabase } from '../lib/supabaseClient';
+export { fetchCanonicalStores, type CanonicalStoreOption } from './supabaseDataService';
 import {
   fetchUserRecordsFromSupabaseDirect,
   RawSupabaseUserRecords,
@@ -69,6 +70,9 @@ export interface OverviewMetricsResponse {
   isNewUser?: boolean;
   totalFeedback: number;
   totalFeedbackDeltaPct: number;
+  customerFeedbackCount?: number;
+  employeeFeedbackCount?: number;
+  rawIssueReports?: number;
   issuesDetected: number;
   issuesDetectedDeltaPct: number;
   highSeverityIssues: number;
@@ -184,12 +188,18 @@ export interface LivePredictResponse {
   suggested_issue_name?: string | null;
   escalation_rule?: string;
   resolved_store_id?: string | null;
+  store_name?: string | null;
+  store_identification_required?: boolean;
   resolved_region?: string | null;
+  canonical_issue_id?: string | null;
+  store_group_key?: string | null;
   customer_safe?: boolean;
   confirmation_message?: string;
   emailRouted?: boolean;
   submitter_role?: string;
   source_type?: string;
+  source_group?: 'customer' | 'employee';
+  source_label?: 'Customer' | 'Employee';
   savedToSupabase?: boolean;
   storageError?: string | null;
   supabaseIds?: {
@@ -349,12 +359,27 @@ const SEVERITY_RANK: Record<Severity, number> = {
   Critical: 3,
 };
 
-function normRegion(raw: unknown): Exclude<RegionId, 'all'> {
+const STORE_PREFIX_REGION: Record<string, Exclude<RegionId, 'all'>> = {
+  HYD: 'south', BLR: 'south', CHN: 'south', KOC: 'south', MAD: 'south', COI: 'south',
+  MUM: 'west', PUN: 'west', AHM: 'west', SUR: 'west', NAG: 'west', NAS: 'west',
+  DEL: 'north', GGN: 'north', NOI: 'north', JAI: 'north', LKO: 'north', CHD: 'north', DEH: 'north',
+  KOL: 'east', PAT: 'east', RAN: 'east', BHU: 'east', GUW: 'east',
+  IND: 'central', BHO: 'central', RAI: 'central', JBP: 'central', GWL: 'central',
+};
+
+function normRegion(raw: unknown, storeId = ''): Exclude<RegionId, 'all'> | 'unassigned' {
   const val = String(raw ?? '').trim().toLowerCase();
   if (val === 'south' || val === 'west' || val === 'north' || val === 'east' || val === 'central') {
     return val;
   }
-  return 'south';
+  const sid = normStoreId(storeId);
+  if (sid) {
+    const parts = sid.split('-').filter((p) => p && p !== 'ST');
+    if (parts[0] && STORE_PREFIX_REGION[parts[0]]) {
+      return STORE_PREFIX_REGION[parts[0]];
+    }
+  }
+  return 'unassigned';
 }
 
 const VALID_DEPARTMENTS = new Set<string>([
@@ -365,6 +390,8 @@ const VALID_DEPARTMENTS = new Set<string>([
   'HR',
 ]);
 
+const HIGH_FLOOR_ISSUE_CODES = new Set(['IT04', 'IT06', 'IT08', 'IT10', 'IT16', 'IT17', 'IT18']);
+
 const DEPT_TO_ENV: Record<string, string> = {
   'Store Operations': 'DEPT_EMAIL_STORE_OPS',
   'Supply Chain': 'DEPT_EMAIL_SUPPLY_CHAIN',
@@ -374,13 +401,141 @@ const DEPT_TO_ENV: Record<string, string> = {
 };
 
 function normStoreId(raw: unknown): string {
-  const val = String(raw ?? '').trim();
-  if (!val) return '';
-  const up = val.toUpperCase();
-  if (up === 'UNASSIGNED' || up === 'STORE' || up === 'NONE' || up === 'NULL') {
+  const val = String(raw ?? '').trim().toUpperCase();
+  if (!val || ['UNASSIGNED', 'STORE', 'NONE', 'NULL', 'N/A', 'UNKNOWN', 'AUTO'].includes(val)) {
     return '';
   }
+  if (val.startsWith('STORE ') && val.slice(6).trim()) {
+    return val.slice(6).trim();
+  }
   return val;
+}
+
+function classifySourceDirect(submitterRole: unknown, source: unknown, sourceType: unknown) {
+  const role = String(submitterRole ?? '').trim().toLowerCase();
+  const src = String(sourceType ?? source ?? 'online_review').trim().toLowerCase();
+  const isEmp =
+    role === 'employee' ||
+    (role !== 'customer' && role !== 'imported' && ['staff_shift_note', 'staff_note', 'shift_note'].includes(src));
+  const detailMap: Record<string, string> = {
+    online_review: 'Online Review',
+    in_app: 'App Rating',
+    staff_shift_note: 'Staff Shift Note',
+    call_centre: 'Call Centre',
+    call_centre_ticket: 'Call Centre',
+    manual_manager_task: 'Manual Store Task',
+  };
+  let detail = detailMap[src] ?? CHANNEL_TO_UI[src] ?? 'Customer Feedback';
+  if (role === 'imported' && !isEmp) {
+    detail = `Imported · ${detail}`;
+  }
+  return {
+    sourceGroup: (isEmp ? 'employee' : 'customer') as 'customer' | 'employee',
+    sourceLabel: (isEmp ? 'Employee' : 'Customer') as 'Customer' | 'Employee',
+    sourceDetail: detail,
+  };
+}
+
+function canonicalizeIssueDirect(issueType: string, text: string, dept: Department) {
+  const raw = String(issueType ?? '').trim();
+  let code = (raw.includes(':') ? raw.split(':', 1)[0] : raw).trim().toUpperCase();
+  const isGroupable =
+    Boolean(code) &&
+    !isNonIssueType(code) &&
+    !code.startsWith('UNCERTAIN') &&
+    !code.startsWith('MANUAL') &&
+    code !== 'UNCLASSIFIED';
+  if (!isGroupable) {
+    return { code: code || 'UNCLASSIFIED', label: raw || 'Unclassified', dept, isGroupable: false };
+  }
+  const isCold =
+    /\b(freezer|chiller|refrigerat\w*|frozen|ice\s*cream|deep\s*freeze\w*|cold\s*chain|cold\s*room|melting|thawed)\b/i.test(text) &&
+    !/\b(ac|air\s*condition\w*|lift|elevator|lights?|lighting|weighing\s*scale|pos|card\s*machine|billing\s*machine|printer)\b/i.test(text);
+  if (code === 'IT11' && isCold) {
+    code = 'IT10';
+    return {
+      code,
+      label: 'IT10: Refrigeration / cold-chain failure',
+      dept: 'Store Operations' as Department,
+      isGroupable: true,
+    };
+  }
+  return { code, label: raw, dept, isGroupable: true };
+}
+
+function computeCombinedPriorityDirect(
+  rows: Array<{
+    severity: Severity;
+    dtMs: number;
+    sourceGroup: 'customer' | 'employee';
+    canonicalCode: string;
+  }>,
+  canonicalCode: string
+) {
+  const nowMs = Date.now();
+  const isPolicyHigh = HIGH_FLOOR_ISSUE_CODES.has(canonicalCode.toUpperCase());
+  let maxRank = isPolicyHigh ? SEVERITY_RANK.High : SEVERITY_RANK.Low;
+  let custCnt = 0;
+  let empCnt = 0;
+  let latestMs = 0;
+  for (const r of rows) {
+    if (r.sourceGroup === 'employee') empCnt += 1;
+    else custCnt += 1;
+    const rank = SEVERITY_RANK[r.severity] ?? 0;
+    if (rank > maxRank) maxRank = rank;
+    if (r.dtMs > latestMs) latestMs = r.dtMs;
+  }
+  const rankToSev: Record<number, Severity> = { 0: 'Low', 1: 'Medium', 2: 'High', 3: 'Critical' };
+  const effectiveSeverity = rankToSev[maxRank] ?? 'Low';
+  const total = rows.length;
+  const hoursAgo = Math.max(0, (nowMs - (latestMs || nowMs)) / 3_600_000);
+  const recencyBonus = hoursAgo <= 24 ? 3 : hoursAgo <= 72 ? 2 : hoursAgo <= 168 ? 1 : 0;
+  const corroborated = custCnt >= 1 && empCnt >= 1;
+  const custBonus = custCnt > 0 ? Math.min(6, 2.6 * Math.log1p(custCnt)) : 0;
+  const empBonus = empCnt > 0 ? Math.min(6, 3.0 * Math.log1p(empCnt)) : 0;
+  const corrBonus = corroborated ? 6 : 0;
+  const repeatBonus = total >= 3 ? 4 : total === 2 ? 2 : 0;
+  const impactBonus = corroborated ? 2 : 1;
+  const evBonus = custBonus + empBonus + corrBonus + repeatBonus + recencyBonus + impactBonus;
+
+  let score = 20;
+  let combinedPriority: Severity = effectiveSeverity;
+  if (effectiveSeverity === 'Critical') {
+    score = Math.min(100, Math.round(((isPolicyHigh ? 88 : 85) + evBonus * 0.4) * 10) / 10);
+    combinedPriority = 'Critical';
+  } else if (effectiveSeverity === 'High') {
+    score = Math.min(84, Math.round(((isPolicyHigh ? 72 : 68) + evBonus * 0.42) * 10) / 10);
+    combinedPriority = 'High';
+  } else if (effectiveSeverity === 'Medium') {
+    score = Math.min(64, Math.round((40 + evBonus * 0.85) * 10) / 10);
+    combinedPriority = 'Medium';
+  } else {
+    const raw = 14 + evBonus * 1.1;
+    if (corroborated || total >= 3) {
+      score = Math.min(56, Math.round(Math.max(38, raw) * 10) / 10);
+      combinedPriority = 'Medium';
+    } else {
+      score = Math.min(36, Math.round(raw * 10) / 10);
+      combinedPriority = 'Low';
+    }
+  }
+
+  return {
+    combinedPriority,
+    combinedPriorityScore: score,
+    effectiveSeverity,
+    customerReportCount: custCnt,
+    employeeReportCount: empCnt,
+    totalReportCount: total,
+    isCrossSourceCorroborated: corroborated,
+    impactScope: corroborated
+      ? 'Customer Experience & Store Operations'
+      : custCnt > 0
+        ? 'Customer Experience'
+        : 'Store Operations',
+    latestReportedMs: latestMs || nowMs,
+    priorityRationale: `${effectiveSeverity} severity${isPolicyHigh ? ' · Safety/policy floor' : ''}${corroborated ? ` · Corroborated (${custCnt} customer + ${empCnt} employee)` : total > 1 ? ` · Repeated (${total} reports)` : ''}`,
+  };
 }
 
 function normDept(raw: unknown): Department {
@@ -441,13 +596,28 @@ function joinRawSupabaseRecords(raw: RawSupabaseUserRecords) {
           ? ('None (not actionable)' as unknown as Department)
           : normDept(rawDept);
     const confRaw = Number(pred?.confidence ?? 0.9);
+    const sid = normStoreId(fb.store_id);
+    const text = String(fb.feedback_text ?? '');
+    const canon = canonicalizeIssueDirect(issueType, text, dept);
+    const groupKey = sid && canon.isGroupable ? `${sid}::${canon.code}` : null;
+    const src = classifySourceDirect(fb.submitter_role, fb.source, fb.source_type);
     return {
       fb,
       pred,
       dtMs: parseIsoMs(fb.created_at),
-      region: normRegion(fb.region),
+      storeId: sid,
+      storeName: sid ? `Store ${sid}` : 'Store Unspecified',
+      region: normRegion(fb.region, sid),
       channel: CHANNEL_TO_UI[String(fb.source ?? '')] ?? ('Online Reviews' as FeedbackChannel),
+      sourceGroup: src.sourceGroup,
+      sourceLabel: src.sourceLabel,
+      sourceDetail: src.sourceDetail,
       issueType,
+      canonicalCode: canon.code,
+      canonicalLabel: canon.label,
+      canonicalDepartment: canon.dept,
+      isGroupable: canon.isGroupable,
+      groupKey,
       department: dept,
       severity: normSev(pred?.severity),
       actionable: Boolean(pred?.actionable),
@@ -484,34 +654,56 @@ function buildOverviewFromDirectRecords(
     (r) => r.dtMs >= prevCutoff && r.dtMs < cutoff && (regFilter === 'all' || r.region === regFilter)
   );
 
-  const curIssues = cur.filter((r) => !isNonIssueType(r.issueType));
-  const prevIssues = prev.filter((r) => !isNonIssueType(r.issueType));
+  const aggregateGroups = (rows: typeof joinedFeedback) => {
+    const buckets = new Map<string, typeof joinedFeedback>();
+    for (const r of rows) {
+      if (isNonIssueType(r.issueType) || r.issueType.toUpperCase().startsWith('MANUAL:')) continue;
+      const key = r.groupKey ?? `SINGLE::${String(r.fb.id)}`;
+      const list = buckets.get(key) ?? [];
+      list.push(r);
+      buckets.set(key, list);
+    }
+    return Array.from(buckets.entries()).map(([key, grp]) => {
+      const prio = computeCombinedPriorityDirect(grp, grp[0].canonicalCode);
+      return {
+        key,
+        rows: grp,
+        department: grp[0].isGroupable ? grp[0].canonicalDepartment : grp[0].department,
+        effectiveSeverity: prio.effectiveSeverity,
+        actionable: grp.some((r) => r.actionable),
+        isGrouped: Boolean(grp[0].groupKey) && grp.length >= 2,
+      };
+    });
+  };
+
+  const curIssues = cur.filter(
+    (r) => !isNonIssueType(r.issueType) && !r.issueType.toUpperCase().startsWith('MANUAL:')
+  );
+  const curGroups = aggregateGroups(cur);
+  const prevGroups = aggregateGroups(prev);
 
   const totalFb = cur.length;
   const prevFb = prev.length;
-  const issuesCnt = curIssues.length;
-  const prevIssuesCnt = prevIssues.length;
-  const highCnt = curIssues.filter((r) => r.severity === 'High' || r.severity === 'Critical').length;
-  const prevHighCnt = prevIssues.filter((r) => r.severity === 'High' || r.severity === 'Critical').length;
+  const issuesCnt = curGroups.length;
+  const prevIssuesCnt = prevGroups.length;
+  const highCnt = curGroups.filter((g) => g.effectiveSeverity === 'High' || g.effectiveSeverity === 'Critical').length;
+  const prevHighCnt = prevGroups.filter((g) => g.effectiveSeverity === 'High' || g.effectiveSeverity === 'Critical').length;
 
   const actPct = totalFb ? Math.round((cur.filter((r) => r.actionable).length / totalFb) * 1000) / 10 : 0;
   const prevActPct = prevFb ? Math.round((prev.filter((r) => r.actionable).length / prevFb) * 1000) / 10 : 0;
 
-  const storeIssueCounts = new Map<string, number>();
-  for (const r of curIssues) {
-    const sid = String(r.fb.store_id ?? '').trim();
-    if (!sid) continue;
-    const key = `${sid}::${r.issueType}`;
-    storeIssueCounts.set(key, (storeIssueCounts.get(key) ?? 0) + 1);
-  }
-  const emergingCnt = Array.from(storeIssueCounts.values()).filter((c) => c >= 2).length;
+  const emergingCnt = curGroups.filter((g) => g.isGrouped).length;
 
-  const openActions = joinedActions.filter(
-    (a) =>
-      String(a.act.status ?? '') !== 'Resolved' &&
-      String(a.act.status ?? '') !== 'Rejected' &&
-      (regFilter === 'all' || normRegion(a.fb?.region) === regFilter)
-  );
+  const joinedByFbId = new Map(joinedFeedback.map((r) => [String(r.fb.id), r]));
+  const openActionKeys = new Set<string>();
+  for (const a of joinedActions) {
+    const st = String(a.act.status ?? '');
+    if (st === 'Resolved' || st === 'Rejected') continue;
+    const fbJoined = a.fb?.id != null ? joinedByFbId.get(String(a.fb.id)) : undefined;
+    const effReg = fbJoined?.region ?? normRegion(a.fb?.region, String(a.fb?.store_id ?? ''));
+    if (regFilter !== 'all' && effReg !== regFilter) continue;
+    openActionKeys.add(fbJoined?.groupKey ?? String(a.act.store_group_key ?? '') ?? `ACT::${String(a.act.id)}`);
+  }
 
   const chOrder: FeedbackChannel[] = ['Online Reviews', 'App Ratings', 'Staff WhatsApp Notes', 'Call Centre'];
   const channels: ChannelMetric[] = chOrder.map((ch) => {
@@ -528,21 +720,21 @@ function buildOverviewFromDirectRecords(
 
   const deptOrder: Department[] = ['Store Operations', 'Supply Chain', 'Digital', 'Merchandising', 'HR'];
   const departments: DepartmentMetric[] = deptOrder.map((dept) => {
-    const sub = curIssues.filter((r) => r.department === dept);
+    const sub = curGroups.filter((g) => g.department === dept);
     const cnt = sub.length;
     return {
       department: dept,
       issues: cnt,
-      highSeverity: sub.filter((r) => r.severity === 'High' || r.severity === 'Critical').length,
-      actionablePct: cnt ? Math.round((sub.filter((r) => r.actionable).length / cnt) * 100) : 0,
+      highSeverity: sub.filter((g) => g.effectiveSeverity === 'High' || g.effectiveSeverity === 'Critical').length,
+      actionablePct: cnt ? Math.round((sub.filter((g) => g.actionable).length / cnt) * 100) : 0,
       avgResolutionHrs: 0,
     };
   });
 
   const sevOrder: Severity[] = ['Critical', 'High', 'Medium', 'Low'];
   const severityBreakdown: SeverityMetric[] = sevOrder.map((sev) => {
-    const cnt = curIssues.filter((r) => r.severity === sev).length;
-    const pCnt = prevIssues.filter((r) => r.severity === sev).length;
+    const cnt = curGroups.filter((g) => g.effectiveSeverity === sev).length;
+    const pCnt = prevGroups.filter((g) => g.effectiveSeverity === sev).length;
     return {
       severity: sev,
       count: cnt,
@@ -556,19 +748,16 @@ function buildOverviewFromDirectRecords(
   for (let wBack = 3; wBack >= 0; wBack -= 1) {
     const wEnd = nowMs - wBack * 7 * dayMs;
     const wStart = wEnd - 7 * dayMs;
-    const wIss = joinedFeedback.filter(
-      (r) =>
-        r.dtMs >= wStart &&
-        r.dtMs < wEnd &&
-        !isNonIssueType(r.issueType) &&
-        (regFilter === 'all' || r.region === regFilter)
+    const wRows = joinedFeedback.filter(
+      (r) => r.dtMs >= wStart && r.dtMs < wEnd && (regFilter === 'all' || r.region === regFilter)
     );
+    const wGroups = aggregateGroups(wRows);
     weeklyTrend.push({
       week: wBack === 0 ? 'Current Week' : `-${wBack}w`,
-      issues: wIss.length,
-      highSeverity: wIss.filter((r) => r.severity === 'High' || r.severity === 'Critical').length,
-      sentiment: wIss.length === 0 ? 70 : Math.max(30, 80 - wIss.length * 4),
-      forecast: wBack === 0 ? wIss.length : null,
+      issues: wGroups.length,
+      highSeverity: wGroups.filter((g) => g.effectiveSeverity === 'High' || g.effectiveSeverity === 'Critical').length,
+      sentiment: wGroups.length === 0 ? 70 : Math.max(30, 80 - wGroups.length * 4),
+      forecast: wBack === 0 ? wGroups.length : null,
     });
   }
 
@@ -579,6 +768,9 @@ function buildOverviewFromDirectRecords(
     isNewUser: joinedFeedback.length === 0,
     totalFeedback: totalFb,
     totalFeedbackDeltaPct: pctDelta(totalFb, prevFb),
+    customerFeedbackCount: cur.filter((r) => r.sourceGroup === 'customer').length,
+    employeeFeedbackCount: cur.filter((r) => r.sourceGroup === 'employee').length,
+    rawIssueReports: curIssues.length,
     issuesDetected: issuesCnt,
     issuesDetectedDeltaPct: pctDelta(issuesCnt, prevIssuesCnt),
     highSeverityIssues: highCnt,
@@ -587,7 +779,7 @@ function buildOverviewFromDirectRecords(
     actionableDeltaPts: Math.round((actPct - prevActPct) * 10) / 10,
     emergingIssues: emergingCnt,
     emergingDeltaCount: emergingCnt,
-    escalationsThisWeek: openActions.length,
+    escalationsThisWeek: openActionKeys.size,
     escalationsDeltaPct: 0,
     channels,
     departments,
@@ -650,22 +842,60 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
     };
   };
 
+  const joinedByFbId = new Map(joinedFeedback.map((r) => [String(r.fb.id), r]));
+  const groupRowsMap = new Map<string, typeof joinedFeedback>();
+  for (const r of joinedFeedback) {
+    if (r.groupKey) {
+      const list = groupRowsMap.get(r.groupKey) ?? [];
+      list.push(r);
+      groupRowsMap.set(r.groupKey, list);
+    }
+  }
+  const groupPriorityMap = new Map<string, ReturnType<typeof computeCombinedPriorityDirect>>();
+  for (const [gkey, rows] of groupRowsMap.entries()) {
+    groupPriorityMap.set(gkey, computeCombinedPriorityDirect(rows, rows[0].canonicalCode));
+  }
+
+  const buildSupportingItem = (r: (typeof joinedFeedback)[number]) => {
+    const confPct = r.confidence <= 1 ? Math.round(r.confidence * 100) : Math.round(r.confidence);
+    return {
+      id: String(r.fb.id),
+      sourceGroup: r.sourceGroup,
+      sourceLabel: r.sourceLabel,
+      sourceDetail: r.sourceDetail,
+      channel: r.channel,
+      originalText: String(r.fb.feedback_text ?? ''),
+      timestamp: String(r.fb.created_at ?? '').replace('T', ' ').slice(0, 16),
+      date: String(r.fb.created_at ?? '').slice(0, 10),
+      severity: r.severity,
+      confidence: confPct,
+      issueCategory: r.issueType,
+      emailNotification: formatNotif(String(r.fb.id), r.issueType, r.severity, r.department),
+    };
+  };
+
   const actionByFb = new Map<string, { act: Record<string, unknown>; dept: Department; owner: string; status: ActionStatus }>();
+  const actionByGroup = new Map<string, { act: Record<string, unknown>; dept: Department; owner: string; status: ActionStatus }>();
+  const consolidatedBuckets = new Map<
+    string,
+    Array<{
+      act: Record<string, unknown>;
+      pred: Record<string, unknown> | undefined;
+      fb: Record<string, unknown> | undefined;
+      fbJoined: (typeof joinedFeedback)[number] | undefined;
+      gkey: string | null;
+      isManual: boolean;
+      dept: Department;
+      parsedOwner: string;
+      normalizedStatus: ActionStatus;
+    }>
+  >();
 
-  const actionItems: ActionItem[] = joinedActions.map(({ act, pred, fb }) => {
-    const sev = normSev(pred?.severity);
+  for (const { act, pred, fb } of joinedActions) {
     const dept = normDept(act.assigned_department ?? pred?.department);
-    const confRaw = Number(pred?.confidence ?? 0.9);
-    const confPct = confRaw <= 1 ? Math.round(confRaw * 100) : Math.round(confRaw);
-    const sid = normStoreId(fb?.store_id);
-    const createdAt = String(act.created_at ?? '');
-    const updatedAt = String(act.updated_at ?? createdAt);
-    const desc = String(fb?.feedback_text ?? act.action_description ?? '');
-
     const rawActionDesc = String(act.action_description ?? `Review with ${dept}`);
     const ownerCol = String(act.assigned_to ?? '').trim();
     const ownerMatch = rawActionDesc.match(/\[Assigned:\s*([^\]]+)\]/i);
-    const notesMatch = rawActionDesc.match(/\[Notes:\s*([^\]]+)\]/i);
     const isManual = /\[Manual Task\]/i.test(rawActionDesc) || String(pred?.issue_type ?? '').startsWith('MANUAL:');
     const parsedOwner =
       ownerCol && ownerCol.toLowerCase() !== 'unassigned'
@@ -675,13 +905,6 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
           : VALID_DEPARTMENTS.has(String(dept))
             ? `${dept} Team`
             : 'Unassigned';
-    const parsedNotes = String(act.resolution_notes ?? '').trim() || (notesMatch ? notesMatch[1].trim() : undefined);
-    const cleanRecommended = rawActionDesc
-      .replace(/\[Manual Task\]\s*/gi, '')
-      .replace(/\s*\[Assigned:\s*[^\]]+\]\s*/gi, ' ')
-      .replace(/\s*\[Notes:\s*[^\]]+\]\s*/gi, ' ')
-      .trim();
-
     const rawStatus = String(act.status ?? 'Pending').trim();
     const normalizedStatus: ActionStatus =
       rawStatus === 'In Progress'
@@ -691,53 +914,167 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
           : rawStatus === 'Rejected'
             ? 'Rejected'
             : 'Pending';
-
+    const fbJoined = fb?.id != null ? joinedByFbId.get(String(fb.id)) : undefined;
     if (fb?.id != null && !actionByFb.has(String(fb.id))) {
       actionByFb.set(String(fb.id), { act, dept, owner: parsedOwner, status: normalizedStatus });
     }
+    const gkey = fbJoined?.groupKey ?? (String(act.store_group_key ?? '').trim() || null);
+    const isOpen = normalizedStatus !== 'Resolved' && normalizedStatus !== 'Rejected';
+    if (gkey && !isManual && (!actionByGroup.has(gkey) || isOpen)) {
+      actionByGroup.set(gkey, { act, dept, owner: parsedOwner, status: normalizedStatus });
+    }
+    const bucketKey = gkey && !isManual ? `${gkey}::${isOpen ? 'open' : 'closed'}` : `ACT::${String(act.id)}`;
+    const list = consolidatedBuckets.get(bucketKey) ?? [];
+    list.push({ act, pred, fb, fbJoined, gkey, isManual, dept, parsedOwner, normalizedStatus });
+    consolidatedBuckets.set(bucketKey, list);
+  }
 
-    return {
-      id: String(act.id),
-      issueTitle: String(pred?.issue_type ?? 'Customer Feedback Task').replace(/^MANUAL:\s*/i, ''),
-      description: desc.replace(/\[Manual Task\]\s*/gi, '').trim(),
-      storeId: sid,
-      storeName: sid ? `Store ${sid}` : 'Store Unspecified',
-      region: normRegion(fb?.region),
-      severity: sev,
-      department: dept,
-      assignedOwner: parsedOwner,
-      escalationStatus:
-        String(dept) === 'Needs Manual Review'
-          ? 'Verification Hold'
-          : sev === 'Critical' || sev === 'High'
-            ? 'Mandatory Escalation'
-            : 'Standard Queue',
-      status: normalizedStatus,
-      createdAt: createdAt.replace('T', ' ').slice(0, 16),
-      updatedAt: updatedAt.replace('T', ' ').slice(0, 16),
-      confidence: confPct,
-      verified: String(dept) !== 'Needs Manual Review',
-      policyFlag: null,
-      evidenceCount: 1,
-      evidenceSummary: [desc.replace(/\[Manual Task\]\s*/gi, '').trim()],
-      recommendedAction: cleanRecommended || `Review with ${dept}`,
-      resolutionNotes: parsedNotes,
-      isManual,
-      feedbackId: fb?.id != null ? String(fb.id) : null,
-      emailNotification:
-        fb?.id != null
-          ? formatNotif(String(fb.id), String(pred?.issue_type ?? ''), sev, dept)
-          : null,
-    };
-  });
+  const actionItems: ActionItem[] = Array.from(consolidatedBuckets.values())
+    .map((bucket) => {
+      const primary = bucket[0];
+      const { act, pred, fb, fbJoined, gkey, isManual, dept, parsedOwner, normalizedStatus } = primary;
+      const rawActionDesc = String(act.action_description ?? `Review with ${dept}`);
+      const notesMatch = rawActionDesc.match(/\[Notes:\s*([^\]]+)\]/i);
+      const parsedNotes =
+        String(act.resolution_notes ?? '').trim() || (notesMatch ? notesMatch[1].trim() : undefined);
+      const cleanRecommended = rawActionDesc
+        .replace(/\[Manual Task\]\s*/gi, '')
+        .replace(/\s*\[Assigned:\s*[^\]]+\]\s*/gi, ' ')
+        .replace(/\s*\[Notes:\s*[^\]]+\]\s*/gi, ' ')
+        .trim();
+      const groupedActionIds = bucket.map((b) => String(b.act.id));
+
+      if (gkey && groupRowsMap.has(gkey) && !isManual) {
+        const suppRows = [...(groupRowsMap.get(gkey) ?? [])].sort((a, b) => b.dtMs - a.dtMs);
+        const prio = groupPriorityMap.get(gkey)!;
+        const sev = prio.effectiveSeverity;
+        const sid = suppRows[0].storeId;
+        const supportingFeedback = suppRows.map(buildSupportingItem);
+        const latestStr = new Date(prio.latestReportedMs).toISOString().replace('T', ' ').slice(0, 16);
+        const repNotif =
+          supportingFeedback.find((sf) => sf.emailNotification && sf.emailNotification.status !== 'sent')?.emailNotification ??
+          supportingFeedback.find((sf) => sf.emailNotification)?.emailNotification ??
+          null;
+        return {
+          id: String(act.id),
+          groupedActionIds,
+          storeGroupKey: gkey,
+          issueTitle: suppRows[0].canonicalLabel,
+          description: String(suppRows[0].fb.feedback_text ?? ''),
+          storeId: sid,
+          storeName: suppRows[0].storeName,
+          storeIdentificationRequired: !sid,
+          region: suppRows[0].region,
+          severity: sev,
+          combinedPriority: prio.combinedPriority,
+          combinedPriorityScore: prio.combinedPriorityScore,
+          priorityRationale: prio.priorityRationale,
+          impactScope: prio.impactScope,
+          department: VALID_DEPARTMENTS.has(String(suppRows[0].canonicalDepartment))
+            ? suppRows[0].canonicalDepartment
+            : dept,
+          assignedOwner: parsedOwner,
+          escalationStatus:
+            String(dept) === 'Needs Manual Review'
+              ? 'Verification Hold'
+              : sev === 'Critical' || sev === 'High'
+                ? 'Mandatory Escalation'
+                : 'Standard Queue',
+          status: normalizedStatus,
+          createdAt: String(act.created_at ?? '').replace('T', ' ').slice(0, 16),
+          updatedAt: String(act.updated_at ?? act.created_at ?? '').replace('T', ' ').slice(0, 16),
+          latestReportedAt: latestStr,
+          confidence: Math.round(
+            Math.max(...suppRows.map((sr) => (sr.confidence <= 1 ? sr.confidence * 100 : sr.confidence)))
+          ),
+          verified: String(dept) !== 'Needs Manual Review',
+          policyFlag: null,
+          mergedIncidentId: suppRows.length >= 2 ? `GRP-${sid}-${suppRows[0].canonicalCode}` : undefined,
+          customerReportCount: prio.customerReportCount,
+          employeeReportCount: prio.employeeReportCount,
+          evidenceCount: supportingFeedback.length,
+          evidenceSummary: supportingFeedback.map(
+            (sf) => `[${sf.sourceLabel} · ${sf.sourceDetail}] ${sf.originalText.slice(0, 180)}`
+          ),
+          supportingFeedback,
+          recommendedAction: cleanRecommended || `Review with ${dept}`,
+          resolutionNotes: parsedNotes,
+          isManual,
+          feedbackId: repNotif?.feedbackId ?? (fb?.id != null ? String(fb.id) : null),
+          emailNotification: repNotif,
+        } satisfies ActionItem;
+      }
+
+      const sev = normSev(pred?.severity);
+      const confRaw = Number(pred?.confidence ?? 0.9);
+      const confPct = confRaw <= 1 ? Math.round(confRaw * 100) : Math.round(confRaw);
+      const sid = normStoreId(fb?.store_id);
+      const desc = String(fb?.feedback_text ?? act.action_description ?? '').replace(/\[Manual Task\]\s*/gi, '').trim();
+      const prio = fbJoined
+        ? computeCombinedPriorityDirect([fbJoined], fbJoined.canonicalCode)
+        : null;
+      const supp = fbJoined ? [buildSupportingItem(fbJoined)] : [];
+      return {
+        id: String(act.id),
+        groupedActionIds,
+        storeGroupKey: gkey,
+        issueTitle: String(pred?.issue_type ?? 'Store Feedback Task').replace(/^MANUAL:\s*/i, ''),
+        description: desc,
+        storeId: sid,
+        storeName: sid ? `Store ${sid}` : 'Store Unspecified',
+        storeIdentificationRequired: !sid,
+        region: fbJoined?.region ?? normRegion(fb?.region, sid),
+        severity: sev,
+        combinedPriority: prio?.combinedPriority ?? sev,
+        combinedPriorityScore: prio?.combinedPriorityScore ?? (sev === 'Critical' ? 88 : sev === 'High' ? 72 : sev === 'Medium' ? 45 : 20),
+        priorityRationale: prio?.priorityRationale ?? `${sev} severity`,
+        impactScope: prio?.impactScope ?? 'Store Operations',
+        department: dept,
+        assignedOwner: parsedOwner,
+        escalationStatus:
+          String(dept) === 'Needs Manual Review'
+            ? 'Verification Hold'
+            : sev === 'Critical' || sev === 'High'
+              ? 'Mandatory Escalation'
+              : 'Standard Queue',
+        status: normalizedStatus,
+        createdAt: String(act.created_at ?? '').replace('T', ' ').slice(0, 16),
+        updatedAt: String(act.updated_at ?? act.created_at ?? '').replace('T', ' ').slice(0, 16),
+        latestReportedAt: String(fb?.created_at ?? act.created_at ?? '').replace('T', ' ').slice(0, 16),
+        confidence: confPct,
+        verified: String(dept) !== 'Needs Manual Review',
+        policyFlag: null,
+        customerReportCount: prio?.customerReportCount ?? 0,
+        employeeReportCount: prio?.employeeReportCount ?? (isManual ? 1 : 0),
+        evidenceCount: Math.max(1, supp.length),
+        evidenceSummary: supp.length
+          ? supp.map((sf) => `[${sf.sourceLabel} · ${sf.sourceDetail}] ${sf.originalText.slice(0, 180)}`)
+          : [desc],
+        supportingFeedback: supp,
+        recommendedAction: cleanRecommended || `Review with ${dept}`,
+        resolutionNotes: parsedNotes,
+        isManual,
+        feedbackId: fb?.id != null ? String(fb.id) : null,
+        emailNotification:
+          fb?.id != null
+            ? formatNotif(String(fb.id), String(pred?.issue_type ?? ''), sev, dept)
+            : null,
+      } satisfies ActionItem;
+    })
+    .sort((a, b) => {
+      const aOpen = a.status !== 'Resolved' && a.status !== 'Rejected' ? 0 : 1;
+      const bOpen = b.status !== 'Resolved' && b.status !== 'Rejected' ? 0 : 1;
+      if (aOpen !== bOpen) return aOpen - bOpen;
+      return (b.combinedPriorityScore ?? 0) - (a.combinedPriorityScore ?? 0);
+    });
 
   const feedbackEntries: FeedbackEntry[] = joinedFeedback.map((r) => {
     const fb = r.fb;
     const confPct = r.confidence <= 1 ? Math.round(r.confidence * 100) : Math.round(r.confidence);
-    const sid = normStoreId(fb.store_id);
+    const sid = r.storeId;
     const createdAt = String(fb.created_at ?? '');
     const text = String(fb.feedback_text ?? '');
-    const linked = actionByFb.get(String(fb.id));
+    const linked = actionByFb.get(String(fb.id)) ?? (r.groupKey ? actionByGroup.get(r.groupKey) : undefined);
     const effectiveDept = linked?.dept ?? r.department;
     const isValidDept = VALID_DEPARTMENTS.has(String(effectiveDept));
     const assignmentStatus: FeedbackEntry['assignmentStatus'] = isValidDept
@@ -747,6 +1084,10 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
         : 'Not Actionable';
     const assignedOwner =
       linked?.owner ?? (isValidDept ? `${effectiveDept} Team` : 'Unassigned');
+    const prio =
+      (r.groupKey ? groupPriorityMap.get(r.groupKey) : undefined) ??
+      computeCombinedPriorityDirect([r], r.canonicalCode);
+    const grpRows = r.groupKey ? groupRowsMap.get(r.groupKey) : undefined;
 
     return {
       id: String(fb.id),
@@ -768,13 +1109,20 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
         (String(fb.source ?? '') === 'call_centre_ticket'
           ? 'call_centre'
           : String(fb.source ?? 'online_review')),
+      sourceGroup: r.sourceGroup,
+      sourceLabel: r.sourceLabel,
+      sourceDetail: r.sourceDetail,
       storeId: sid,
-      storeName: sid ? `Store ${sid}` : 'Store Unspecified',
+      storeName: r.storeName,
+      storeIdentificationRequired: !sid,
       region: r.region,
       language: 'English',
       originalText: text,
       normalizedText: text,
       issueCategory: r.issueType,
+      canonicalIssueId: r.canonicalCode,
+      storeGroupKey: r.groupKey,
+      mergedIncidentId: grpRows && grpRows.length >= 2 ? `GRP-${sid}-${r.canonicalCode}` : undefined,
       department: effectiveDept,
       assignedDepartment: isValidDept ? effectiveDept : null,
       assignedOwner,
@@ -782,6 +1130,12 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
       actionId: linked ? String(linked.act.id) : null,
       actionStatus: linked?.status ?? null,
       severity: r.severity,
+      combinedPriority: prio.combinedPriority,
+      combinedPriorityScore: prio.combinedPriorityScore,
+      priorityRationale: prio.priorityRationale,
+      groupCustomerCount: prio.customerReportCount,
+      groupEmployeeCount: prio.employeeReportCount,
+      groupTotalCount: prio.totalReportCount,
       actionable: r.actionable,
       verified: String(effectiveDept) !== 'Needs Manual Review',
       confidence: confPct,
@@ -801,27 +1155,23 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
     if (isNonIssueType(r.issueType)) continue;
     if (String(r.fb.source ?? '').toLowerCase() === 'manual_manager_task') continue;
     if (r.issueType.toUpperCase().startsWith('UNCERTAIN')) continue;
-    const list = byIssue.get(r.issueType) ?? [];
+    const list = byIssue.get(r.canonicalCode) ?? [];
     list.push(r);
-    byIssue.set(r.issueType, list);
+    byIssue.set(r.canonicalCode, list);
   }
 
   const issueCategories: IssueCategory[] = Array.from(byIssue.entries())
-    .map(([issueLabel, rows]) => {
+    .map(([issueCode, rows]) => {
+      const issueLabel = rows[0].canonicalLabel;
       const colonIdx = issueLabel.indexOf(':');
-      const issueCode = colonIdx >= 0 ? issueLabel.slice(0, colonIdx).trim() : issueLabel;
       const issueName = colonIdx >= 0 ? issueLabel.slice(colonIdx + 1).trim() : issueLabel;
-      const maxSev = rows.reduce<Severity>(
-        (best, r) => (SEVERITY_RANK[r.severity] > SEVERITY_RANK[best] ? r.severity : best),
-        'Low'
-      );
+      const prio = computeCombinedPriorityDirect(rows, issueCode);
       const sevDist: Record<Severity, number> = { Critical: 0, High: 0, Medium: 0, Low: 0 };
       rows.forEach((r) => {
         sevDist[r.severity] = (sevDist[r.severity] ?? 0) + 1;
       });
-      const storesSet = Array.from(
-        new Set(rows.map((r) => normStoreId(r.fb.store_id)).filter(Boolean))
-      ).sort();
+      const storesSet = Array.from(new Set(rows.map((r) => r.storeId).filter(Boolean))).sort();
+      const uniqueInc = new Set(rows.map((r) => r.groupKey ?? `SINGLE::${String(r.fb.id)}`)).size;
       const actCount = rows.filter((r) => r.actionable).length;
       const nonActCount = rows.length - actCount;
       const actPct = Math.round((actCount / rows.length) * 100);
@@ -838,23 +1188,28 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
       return {
         id: issueCode,
         name: issueName || issueLabel,
-        department: rows[0].department,
+        department: rows[0].canonicalDepartment,
         reports: rows.length,
+        customerReports: prio.customerReportCount,
+        employeeReports: prio.employeeReportCount,
+        uniqueStoreIncidents: uniqueInc,
         previousReports: prevCnt,
         affectedStores: storesSet.length,
-        severity: maxSev,
+        severity: prio.effectiveSeverity,
+        combinedPriority: prio.combinedPriority,
         actionabilityPct: actPct,
         weeklyTrendPct: trendPct,
         sparkline,
         description: issueLabel,
         sampleStoreIds: storesSet.slice(0, 5),
-        evidenceQuotes: rows.slice(0, 3).map((r) => ({
-          storeId: normStoreId(r.fb.store_id) || 'Store Unspecified',
+        evidenceQuotes: rows.slice(0, 4).map((r) => ({
+          storeId: r.storeId || 'Store Unspecified',
           channel: r.channel,
+          sourceLabel: r.sourceLabel,
           quote: String(r.fb.feedback_text ?? '').slice(0, 200),
           date: String(r.fb.created_at ?? '').slice(0, 10),
         })),
-        policyMandatoryHigh: maxSev === 'High' || maxSev === 'Critical',
+        policyMandatoryHigh: prio.effectiveSeverity === 'High' || prio.effectiveSeverity === 'Critical',
         severityBreakdown: sevDist,
         actionableCount: actCount,
         nonActionableCount: nonActCount,
@@ -862,31 +1217,18 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
     })
     .sort((a, b) => b.reports - a.reports);
 
-  const byStoreIssue = new Map<string, typeof joinedFeedback>();
-  for (const r of joinedFeedback) {
-    const sid = String(r.fb.store_id ?? '').trim();
-    if (!sid || isNonIssueType(r.issueType)) continue;
-    if (String(r.fb.source ?? '').toLowerCase() === 'manual_manager_task') continue;
-    if (r.issueType.toUpperCase().startsWith('UNCERTAIN')) continue;
-    const key = `${sid}::${r.issueType}`;
-    const list = byStoreIssue.get(key) ?? [];
-    list.push(r);
-    byStoreIssue.set(key, list);
-  }
-
   const emergingAlerts: EmergingAlert[] = [];
   const deduplicatedClusters: DeduplicatedCluster[] = [];
   let emgIdx = 1;
-  let clIdx = 1;
 
-  for (const [key, rows] of byStoreIssue.entries()) {
-    const [sid, issueLabel] = key.split('::');
-    const maxSev = rows.reduce<Severity>(
-      (best, r) => (SEVERITY_RANK[r.severity] > SEVERITY_RANK[best] ? r.severity : best),
-      'Low'
-    );
+  for (const [gkey, rows] of groupRowsMap.entries()) {
+    const sid = rows[0].storeId;
+    const canonCode = rows[0].canonicalCode;
+    const issueLabel = rows[0].canonicalLabel;
+    const prio = groupPriorityMap.get(gkey)!;
+    const maxSev = prio.effectiveSeverity;
     const reg = rows[0].region;
-    const dept = rows[0].department;
+    const dept = rows[0].canonicalDepartment;
 
     const curWeekRows = rows.filter((r) => r.dtMs >= curStart);
     const prevWeekRows = rows.filter((r) => r.dtMs >= prevStart && r.dtMs < curStart);
@@ -895,7 +1237,6 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
     const hasHist = prevCnt > 0;
     const realIncreasePct = hasHist ? Math.round(((curCnt - prevCnt) / prevCnt) * 100) : 0;
 
-    // Only flag as rising/repeated when >= 2 current-period reports exist
     if (curCnt >= 2 && (hasHist ? realIncreasePct > 0 : curCnt >= 2)) {
       const dailySeries = [6, 5, 4, 3, 2, 1, 0].map((dBack) => {
         const dEnd = nowMs - dBack * dayMs;
@@ -912,7 +1253,7 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
       emergingAlerts.push({
         id: `USR-EMG-${String(emgIdx).padStart(3, '0')}`,
         storeId: sid,
-        storeName: `Store ${sid}`,
+        storeName: rows[0].storeName,
         city: reg.charAt(0).toUpperCase() + reg.slice(1),
         region: reg,
         issueName: issueLabel,
@@ -920,18 +1261,22 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
         currentWeekCount: curCnt,
         increasePct: realIncreasePct,
         severity: maxSev,
+        combinedPriority: prio.combinedPriority,
+        combinedPriorityScore: prio.combinedPriorityScore,
+        customerReportCount: prio.customerReportCount,
+        employeeReportCount: prio.employeeReportCount,
         status: maxSev === 'High' || maxSev === 'Critical' ? 'Escalated' : 'Emerging',
-        anomalyScore: Math.min(98, 45 + curCnt * 12 + (hasHist ? Math.min(30, realIncreasePct / 10) : 0)),
+        anomalyScore: Math.round(prio.combinedPriorityScore),
         firstDetectedDate: String(rows[rows.length - 1].fb.created_at ?? '').slice(0, 10),
-        estimatedRisk: 'Localized Store Risk',
+        estimatedRisk: maxSev === 'High' || maxSev === 'Critical' ? 'Severe Operational Risk' : 'Localized Store Risk',
         suggestedDepartment: dept,
-        escalationRecommendation: hasHist
-          ? `Reports increased from ${prevCnt} to ${curCnt} (+${realIncreasePct}%) at ${sid}. Review with ${dept}.`
-          : `${curCnt} reports submitted for ${issueLabel} at ${sid} in the current period (no prior-period baseline yet).`,
+        escalationRecommendation: `${prio.customerReportCount} customer + ${prio.employeeReportCount} employee report(s) for ${issueLabel} at ${sid}. ${prio.priorityRationale}.`,
         policyFlag: null,
+        mergedIncidentId: `GRP-${sid}-${canonCode}`,
         dailySeries,
-        evidenceSnippets: curWeekRows.slice(0, 4).map((r) => ({
+        evidenceSnippets: curWeekRows.slice(0, 6).map((r) => ({
           channel: r.channel,
+          sourceLabel: r.sourceLabel,
           language: 'English',
           original: String(r.fb.feedback_text ?? '').slice(0, 200),
           normalized: String(r.fb.feedback_text ?? '').slice(0, 200),
@@ -943,34 +1288,42 @@ function buildDashboardFromDirectRecords(raw: RawSupabaseUserRecords): UserDashb
     }
 
     const chList = Array.from(new Set(rows.map((r) => r.channel))).sort();
-    if (chList.length >= 2) {
+    if (rows.length >= 2) {
       deduplicatedClusters.push({
-        mergedIncidentId: `USR-INC-${String(clIdx).padStart(4, '0')}`,
+        mergedIncidentId: `GRP-${sid}-${canonCode}`,
         canonicalIssue: issueLabel,
         storeId: sid,
-        storeName: `Store ${sid}`,
+        storeName: rows[0].storeName,
         region: reg,
         department: dept,
         severity: maxSev,
+        combinedPriority: prio.combinedPriority,
+        combinedPriorityScore: prio.combinedPriorityScore,
+        priorityRationale: prio.priorityRationale,
+        customerReportCount: prio.customerReportCount,
+        employeeReportCount: prio.employeeReportCount,
         matchedCount: rows.length,
-        similarityConfidence: 85.0,
+        similarityConfidence: prio.isCrossSourceCorroborated ? 90.0 : 85.0,
         firstReportedAt: String(rows[rows.length - 1].fb.created_at ?? '').replace('T', ' ').slice(0, 16),
         lastReportedAt: String(rows[0].fb.created_at ?? '').replace('T', ' ').slice(0, 16),
         channels: chList,
         sources: rows.map((r) => ({
           id: String(r.fb.id),
           channel: r.channel,
-          reporterType: 'Submitted Feedback',
+          reporterType: r.sourceLabel,
+          sourceDetail: r.sourceDetail,
           language: 'English',
           originalText: String(r.fb.feedback_text ?? '').slice(0, 200),
           normalizedText: String(r.fb.feedback_text ?? '').slice(0, 200),
           timestamp: String(r.fb.created_at ?? '').replace('T', ' ').slice(0, 16),
-          similarityToCanonical: 85.0,
+          similarityToCanonical: 90.0,
         })),
       });
-      clIdx += 1;
     }
   }
+
+  emergingAlerts.sort((a, b) => (b.combinedPriorityScore ?? 0) - (a.combinedPriorityScore ?? 0));
+  deduplicatedClusters.sort((a, b) => (b.combinedPriorityScore ?? 0) - (a.combinedPriorityScore ?? 0));
 
   return {
     userId: raw.userId,
@@ -1011,7 +1364,8 @@ export async function fetchOverviewMetrics(
     .then(async (res) => {
       if (!res.ok) {
         if (res.status >= 500) {
-          const direct = await fetchUserRecordsFromSupabaseDirect();
+          const authRole = (await supabase?.auth.getSession())?.data.session?.user?.user_metadata?.role as string | undefined;
+          const direct = await fetchUserRecordsFromSupabaseDirect(authRole);
           if (direct) return buildOverviewFromDirectRecords(direct, region, dateRange);
         }
         throw new Error(`Overview API returned HTTP ${res.status}`);
@@ -1056,7 +1410,8 @@ export async function fetchUserDashboardBundle(forceRefresh = false): Promise<Us
       let bundle: UserDashboardBundle;
       if (!res.ok) {
         if (res.status >= 500) {
-          const direct = await fetchUserRecordsFromSupabaseDirect();
+          const authRole = (await supabase?.auth.getSession())?.data.session?.user?.user_metadata?.role as string | undefined;
+          const direct = await fetchUserRecordsFromSupabaseDirect(authRole);
           if (direct) {
             bundle = buildDashboardFromDirectRecords(direct);
           } else {
@@ -1402,12 +1757,11 @@ export async function predictFeedbackLive(input: {
   const prediction = (await res.json()) as LivePredictResponse;
 
   // If Python backend could not reach Supabase over TLS, persist via the browser's
-  // authenticated Supabase JS client (enforced by RLS).
+  // Supabase JS client (enforced by RLS for both authenticated and public customer submissions).
   if (
     !prediction.savedToSupabase &&
     !prediction.customer_safe &&
     prediction.outcome_status !== 'irrelevant' &&
-    token &&
     prediction.severity
   ) {
     const issueLabel = `${prediction.issue_type_id ?? 'UNCERTAIN'}: ${prediction.issue_name ?? 'Review'}`;
@@ -1417,7 +1771,7 @@ export async function predictFeedbackLive(input: {
     const direct = await savePredictionToSupabaseDirect({
       feedback_text: input.text,
       source: input.channel ?? 'online_review',
-      submitter_role: prediction.submitter_role ?? input.submitter_role,
+      submitter_role: prediction.submitter_role ?? input.submitter_role ?? (!token ? 'customer' : undefined),
       source_type: prediction.source_type ?? input.source_type,
       store_id: prediction.resolved_store_id ?? input.store_id ?? null,
       region: prediction.resolved_region ?? input.region ?? null,
@@ -1434,7 +1788,7 @@ export async function predictFeedbackLive(input: {
       prediction.savedToSupabase = true;
       prediction.storageError = null;
       prediction.supabaseIds = direct.supabaseIds;
-    } else if (direct.storageError) {
+    } else if (!prediction.storageError && direct.storageError) {
       prediction.storageError = direct.storageError;
     }
   }

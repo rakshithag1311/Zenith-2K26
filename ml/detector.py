@@ -56,6 +56,10 @@ def recover_store_ids(
     ordered_localities = sorted(locality_map.items(), key=lambda kv: len(kv[1]), reverse=True)
 
     raw_stores = fb_df["store_id"].fillna("").astype(str).str.strip().str.upper()
+    raw_stores = raw_stores.where(
+        ~raw_stores.isin({"UNASSIGNED", "STORE", "NONE", "NULL", "N/A", "UNKNOWN", "AUTO"}),
+        "",
+    )
     texts_lower = fb_df["text"].fillna("").astype(str).str.lower()
 
     resolved = raw_stores.copy()
@@ -63,7 +67,7 @@ def recover_store_ids(
     if missing_mask.any():
         import re
 
-        store_id_re = re.compile(r"\b(ST-[A-Z0-9-]{3,12}|[A-Z]{3}-\d{2,3})\b", re.IGNORECASE)
+        store_id_re = re.compile(r"\b(ST-[A-Z0-9-]{3,12}|[A-Z]{3}-\d{2,4})\b", re.IGNORECASE)
         recovered_vals = []
         for txt in texts_lower[missing_mask]:
             found = ""

@@ -364,9 +364,14 @@ export function EmergingAlertsPage({
                         Prev wk <span>{alert.previousWeekCount}</span>
                         <span className="mx-1.5 opacity-60">→</span>
                         Current <strong className="text-[#303329]">{alert.currentWeekCount}</strong>
+                        {(typeof alert.customerReportCount === 'number' || typeof alert.employeeReportCount === 'number') && (
+                          <span className="ml-2 font-sans text-[11px]">
+                            ({alert.customerReportCount ?? 0}C + {alert.employeeReportCount ?? 0}E)
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2.5">
-                        <SeverityText severity={alert.severity} />
+                        <SeverityText severity={alert.combinedPriority ?? alert.severity} />
                         <span className="text-[#DCE2C4]">·</span>
                         <span
                           className={`text-xs font-semibold ${
@@ -582,7 +587,16 @@ export function EmergingAlertsPage({
                     {selectedAlert.evidenceSnippets.map((ev, i) => (
                       <div key={i} className="py-3.5 space-y-1">
                         <div className="flex items-center justify-between text-[11px] text-[#5A604D]">
-                          <span>
+                          <span className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                ev.sourceLabel === 'Employee'
+                                  ? 'bg-[#343D25] text-[#FAF7EC]'
+                                  : 'bg-[#9CA764]/25 text-[#20251C]'
+                              }`}
+                            >
+                              {ev.sourceLabel || (ev.channel === 'Staff WhatsApp Notes' ? 'Employee' : 'Customer')}
+                            </span>
                             <strong className="text-[#303329]">{ev.channel}</strong> · {ev.language}
                           </span>
                           <span className="font-mono tabular-nums">{ev.timestamp}</span>

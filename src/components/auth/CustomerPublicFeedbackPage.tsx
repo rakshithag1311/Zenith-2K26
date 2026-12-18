@@ -1,23 +1,15 @@
 import { Activity, ArrowLeft, CheckCircle2, Loader2, Send, Star } from 'lucide-react';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { predictFeedbackLive } from '../../services/intelligenceService';
+import { CanonicalStoreOption, DEFAULT_CANONICAL_STORES, fetchCanonicalStores } from '../../services/supabaseDataService';
 
 interface CustomerPublicFeedbackPageProps {
   onBackToPortal: () => void;
 }
 
-const CUSTOMER_STORE_OPTIONS = [
-  { value: 'ST-BLR-01', label: 'ST-BLR-01 · Bengaluru Indiranagar' },
-  { value: 'ST-HYD-01', label: 'ST-HYD-01 · Hyderabad Banjara Hills' },
-  { value: 'ST-MUM-02', label: 'ST-MUM-02 · Mumbai Bandra' },
-  { value: 'ST-DEL-01', label: 'ST-DEL-01 · Delhi Connaught Place' },
-  { value: 'ST-PUN-03', label: 'ST-PUN-03 · Pune Kothrud' },
-  { value: 'ST-CHN-01', label: 'ST-CHN-01 · Chennai T. Nagar' },
-  { value: '__custom__', label: 'Other / Newly Added Store' },
-];
-
 export function CustomerPublicFeedbackPage({ onBackToPortal }: CustomerPublicFeedbackPageProps) {
-  const [selectedStore, setSelectedStore] = useState('ST-BLR-01');
+  const [stores, setStores] = useState<CanonicalStoreOption[]>(DEFAULT_CANONICAL_STORES);
+  const [selectedStore, setSelectedStore] = useState('HYD-024');
   const [customStore, setCustomStore] = useState('');
   const [rating, setRating] = useState<number>(0);
   const [text, setText] = useState('');
@@ -25,8 +17,22 @@ export function CustomerPublicFeedbackPage({ onBackToPortal }: CustomerPublicFee
   const [submittedInfo, setSubmittedInfo] = useState<{ storeId: string; rating: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    let mounted = true;
+    fetchCanonicalStores().then((list) => {
+      if (mounted && list.length > 0) setStores(list);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const resolvedStoreId =
-    selectedStore === '__custom__' ? customStore.trim().toUpperCase() : selectedStore;
+    selectedStore === '__custom__'
+      ? customStore.trim().toUpperCase()
+      : selectedStore === '__unassigned__'
+        ? ''
+        : selectedStore;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -42,14 +48,27 @@ export function CustomerPublicFeedbackPage({ onBackToPortal }: CustomerPublicFee
 
     setSubmitting(true);
     try {
-      await predictFeedbackLive({
+      const res = await predictFeedbackLive({
         text: text.trim(),
         channel: 'in_app',
         source_type: 'in_app',
+        submitter_role: 'customer',
         store_id: resolvedStoreId || undefined,
         rating: rating > 0 ? rating : undefined,
       });
-      setSubmittedInfo({ storeId: resolvedStoreId || 'Store', rating });
+      if (res.outcome_status === 'irrelevant') {
+        setError(res.outcome_message || 'Please describe a store, product, or service issue.');
+        return;
+      }
+      if (!res.savedToSupabase) {
+        setError(
+          res.storageError ||
+            'Your feedback was analyzed, but could not be saved to Supabase. Please check database permissions or sign in.'
+        );
+        return;
+      }
+      setSubmittedInfo({ storeId: res.resolved_store_id || resolvedStoreId || 'Unassigned (Online)', rating });
+      window.dispatchEvent(new CustomEvent('pulseiq:supabase-updated'));
       setText('');
       setRating(0);
     } catch (err) {
@@ -136,11 +155,13 @@ export function CustomerPublicFeedbackPage({ onBackToPortal }: CustomerPublicFee
                   onChange={(e) => setSelectedStore(e.target.value)}
                   className="w-full px-3 py-2.5 text-xs sm:text-sm text-[#303329] bg-[#F1E8C7]/60 border border-[#DCE2C4] rounded-xl focus:outline-none focus:border-[#343D25]"
                 >
-                  {CUSTOMER_STORE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                  {stores.map((opt) => (
+                    <option key={opt.store_id} value={opt.store_id}>
+                      {opt.store_id} · {opt.store_name}
                     </option>
                   ))}
+                  <option value="__unassigned__">Online / Store Not Specified</option>
+                  <option value="__custom__">Other / Enter Store ID...</option>
                 </select>
                 {selectedStore === '__custom__' && (
                   <input

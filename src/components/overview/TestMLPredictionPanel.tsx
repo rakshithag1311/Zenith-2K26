@@ -11,8 +11,9 @@ import {
   Tag,
   Upload,
 } from 'lucide-react';
-import { ChangeEvent, FormEvent, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import { LivePredictResponse, predictFeedbackLive } from '../../services/intelligenceService';
+import { CanonicalStoreOption, DEFAULT_CANONICAL_STORES, fetchCanonicalStores } from '../../services/supabaseDataService';
 import { EmailNotificationInfo, NavPageId, Severity } from '../../types/intelligence';
 import { EmailNotificationBadge } from '../ui/EmailNotificationBadge';
 import { SeverityText } from '../ui/SeverityText';
@@ -45,16 +46,6 @@ const SAMPLE_FEEDBACKS: SampleFeedback[] = [
     channel: 'staff_shift_note',
     text: 'Staff are reporting a freezer issue.',
   },
-];
-
-const STORE_OPTIONS = [
-  { value: '', label: 'Auto-detect from message' },
-  { value: 'ST-BLR-01', label: 'BLR-01 · Indiranagar Store' },
-  { value: 'ST-PUN-03', label: 'PUN-03 · Kothrud Store' },
-  { value: 'ST-MUM-02', label: 'MUM-02 · Bandra Store' },
-  { value: 'ST-DEL-01', label: 'DEL-01 · Connaught Place' },
-  { value: 'ST-HYD-01', label: 'HYD-01 · Banjara Hills' },
-  { value: 'ST-CHN-01', label: 'CHN-01 · T. Nagar Store' },
 ];
 
 function formatSeverity(raw: string): Severity {
@@ -159,9 +150,11 @@ export function TestMLPredictionPanel({
   const isEmployeeMode = mode === 'employee';
   const isCustomerMode = mode === 'customer';
   const isCustomerUser = !isEmployeeMode && (userRole === 'customer' || isCustomerMode);
+  const [stores, setStores] = useState<CanonicalStoreOption[]>(DEFAULT_CANONICAL_STORES);
   const [text, setText] = useState('');
   const [channel, setChannel] = useState(isEmployeeMode ? 'staff_shift_note' : isCustomerMode ? 'in_app' : 'online_review');
   const [storeId, setStoreId] = useState('');
+  const [customStoreId, setCustomStoreId] = useState('');
   const [rating, setRating] = useState<number | undefined>(undefined);
   const [isImported, setIsImported] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -169,6 +162,18 @@ export function TestMLPredictionPanel({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<LivePredictResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchCanonicalStores().then((list) => {
+      if (mounted && list.length > 0) setStores(list);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const effectiveStoreId = storeId === '__custom__' ? customStoreId.trim().toUpperCase() : storeId;
 
   const runPrediction = async (feedbackText: string, feedbackChannel: string, selectedStore: string) => {
     const trimmed = feedbackText.trim();
@@ -208,7 +213,7 @@ export function TestMLPredictionPanel({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void runPrediction(text, channel, storeId);
+    void runPrediction(text, channel, effectiveStoreId);
   };
 
   const handleSampleClick = (sample: SampleFeedback) => {
@@ -257,7 +262,7 @@ export function TestMLPredictionPanel({
           source_type: channel === 'call_centre_ticket' ? 'call_centre' : channel,
           submitter_role: isEmployeeMode ? 'employee' : 'imported',
           is_imported: !isEmployeeMode,
-          store_id: storeId || undefined,
+          store_id: effectiveStoreId || undefined,
         });
         if (lastPred.savedToSupabase) savedCount += 1;
       }
@@ -344,18 +349,32 @@ export function TestMLPredictionPanel({
               <label htmlFor="ml-store-select" className="block text-[11px] font-medium text-[#5A604D] mb-1">
                 Store (Optional)
               </label>
-              <select
-                id="ml-store-select"
-                value={storeId}
-                onChange={(e) => setStoreId(e.target.value)}
-                className="px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/70 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
-              >
-                {STORE_OPTIONS.map((opt) => (
-                  <option key={opt.value || 'auto'} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  id="ml-store-select"
+                  value={storeId}
+                  onChange={(e) => setStoreId(e.target.value)}
+                  className="px-3 py-2 text-xs text-[#303329] bg-[#F1E8C7]/70 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+                >
+                  <option value="">Auto-detect from message</option>
+                  {stores.map((opt) => (
+                    <option key={opt.store_id} value={opt.store_id}>
+                      {opt.store_id} · {opt.store_name}
+                    </option>
+                  ))}
+                  <option value="__custom__">Other / Enter Store ID...</option>
+                </select>
+                {storeId === '__custom__' && (
+                  <input
+                    type="text"
+                    aria-label="Custom Store ID"
+                    value={customStoreId}
+                    onChange={(e) => setCustomStoreId(e.target.value)}
+                    placeholder="e.g. HYD-024"
+                    className="w-32 px-3 py-2 text-xs font-mono text-[#303329] bg-[#F1E8C7]/70 border border-[#DCE2C4] rounded-lg focus:outline-none focus:border-[#343D25]"
+                  />
+                )}
+              </div>
             </div>
 
             {isCustomerUser && (
