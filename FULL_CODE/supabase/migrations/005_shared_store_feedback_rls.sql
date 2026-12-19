@@ -287,9 +287,10 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  v_fb_id UUID;
-  v_pred_id UUID;
-  v_act_id UUID;
+  v_fb_id public.feedback_records.id%TYPE;
+  v_pred_id public.ml_predictions.id%TYPE;
+  v_act_id public.action_items.id%TYPE;
+  v_act_col_type TEXT;
   v_created_at TIMESTAMPTZ;
   v_clean_text TEXT;
   v_clean_store TEXT;
@@ -329,29 +330,61 @@ BEGIN
   )
   RETURNING id, created_at INTO v_fb_id, v_created_at;
 
-  INSERT INTO public.ml_predictions (
-    feedback_id,
-    issue_type,
-    severity,
-    actionable,
-    department,
-    confidence,
-    priority,
-    model_version,
-    prediction_status
-  )
-  VALUES (
-    v_fb_id,
-    coalesce(nullif(btrim(p_issue_type), ''), 'UNCERTAIN: Needs Review'),
-    coalesce(nullif(btrim(p_severity), ''), 'Low'),
-    coalesce(p_actionable, 0),
-    coalesce(nullif(btrim(p_department), ''), 'Store Operations'),
-    coalesce(p_confidence, 0.5),
-    coalesce(nullif(btrim(p_priority), ''), 'Standard'),
-    coalesce(nullif(btrim(p_model_version), ''), 'rt05-tfidf-v1'),
-    coalesce(nullif(btrim(p_prediction_status), ''), 'success')
-  )
-  RETURNING id INTO v_pred_id;
+  SELECT data_type INTO v_act_col_type
+  FROM information_schema.columns
+  WHERE table_schema = 'public'
+    AND table_name = 'ml_predictions'
+    AND column_name = 'actionable';
+
+  IF v_act_col_type = 'boolean' THEN
+    INSERT INTO public.ml_predictions (
+      feedback_id,
+      issue_type,
+      severity,
+      actionable,
+      department,
+      confidence,
+      priority,
+      model_version,
+      prediction_status
+    )
+    VALUES (
+      v_fb_id,
+      coalesce(nullif(btrim(p_issue_type), ''), 'UNCERTAIN: Needs Review'),
+      coalesce(nullif(btrim(p_severity), ''), 'Low'),
+      coalesce(p_actionable, 0) = 1,
+      coalesce(nullif(btrim(p_department), ''), 'Store Operations'),
+      coalesce(p_confidence, 0.5),
+      coalesce(nullif(btrim(p_priority), ''), 'Standard'),
+      coalesce(nullif(btrim(p_model_version), ''), 'rt05-tfidf-v1'),
+      coalesce(nullif(btrim(p_prediction_status), ''), 'success')
+    )
+    RETURNING id INTO v_pred_id;
+  ELSE
+    INSERT INTO public.ml_predictions (
+      feedback_id,
+      issue_type,
+      severity,
+      actionable,
+      department,
+      confidence,
+      priority,
+      model_version,
+      prediction_status
+    )
+    VALUES (
+      v_fb_id,
+      coalesce(nullif(btrim(p_issue_type), ''), 'UNCERTAIN: Needs Review'),
+      coalesce(nullif(btrim(p_severity), ''), 'Low'),
+      coalesce(p_actionable, 0),
+      coalesce(nullif(btrim(p_department), ''), 'Store Operations'),
+      coalesce(p_confidence, 0.5),
+      coalesce(nullif(btrim(p_priority), ''), 'Standard'),
+      coalesce(nullif(btrim(p_model_version), ''), 'rt05-tfidf-v1'),
+      coalesce(nullif(btrim(p_prediction_status), ''), 'success')
+    )
+    RETURNING id INTO v_pred_id;
+  END IF;
 
   IF coalesce(p_actionable, 0) = 1 OR lower(coalesce(p_severity, '')) IN ('high', 'critical') THEN
     INSERT INTO public.action_items (
