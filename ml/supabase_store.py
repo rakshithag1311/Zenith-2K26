@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 import urllib.error
 import urllib.parse
@@ -17,6 +18,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 _ENV_FILE_LOCK = threading.Lock()
+
+
+def resolve_writable_runtime_path(local_path: Path) -> Path:
+    """Use `local_path` when its directory is writable; fall back to `/tmp` on serverless hosts."""
+    if os.getenv("VERCEL") or not os.access(local_path.parent, os.W_OK):
+        return Path(tempfile.gettempdir()) / local_path.name
+    return local_path
 
 
 def _format_env_value(value: str) -> str:
@@ -60,8 +68,12 @@ def update_env_file_vars(updates: Dict[str, str], env_path: Optional[Path] = Non
             for k in missing_keys:
                 new_lines.append(f"{k}={_format_env_value(clean_updates[k])}")
 
-        content = "\n".join(new_lines) + ("\n" if new_lines else "")
-        target.write_text(content, encoding="utf-8")
+        if env_path is not None or (not os.getenv("VERCEL") and os.access(target.parent, os.W_OK)):
+            try:
+                content = "\n".join(new_lines) + ("\n" if new_lines else "")
+                target.write_text(content, encoding="utf-8")
+            except OSError:
+                pass
 
         for k, v in clean_updates.items():
             if v:

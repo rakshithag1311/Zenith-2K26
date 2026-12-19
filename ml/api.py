@@ -50,6 +50,7 @@ from ml.supabase_store import (
     SupabaseRLSBlockedError,
     _load_env_file,
     fetch_department_email_settings_from_supabase,
+    resolve_writable_runtime_path,
     fetch_email_notification_by_feedback_id,
     fetch_stores_catalog,
     fetch_user_profile,
@@ -289,7 +290,9 @@ _IN_MEMORY_EMAIL_NOTIFS: Dict[tuple[str, str], Dict[str, Any]] = {}
 # Durable local bridge for unauthenticated public customer submissions when Supabase anon RPC/005 is not yet applied.
 # Ignored by git via *.local.json; automatically synced into Supabase when an internal employee loads the workspace.
 _PUBLIC_QUEUE_LOCK = threading.Lock()
-_PUBLIC_QUEUE_PATH = Path(__file__).resolve().parent / ".public_customer_queue.local.json"
+_PUBLIC_QUEUE_PATH = resolve_writable_runtime_path(
+    Path(__file__).resolve().parent / ".public_customer_queue.local.json"
+)
 
 
 def _read_public_queue() -> List[Dict[str, Any]]:

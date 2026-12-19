@@ -19,9 +19,16 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from ml.supabase_store import ROOT, _load_env_file, update_env_file_vars
+from ml.supabase_store import (
+    ROOT,
+    _load_env_file,
+    resolve_writable_runtime_path,
+    update_env_file_vars,
+)
 
-_LOCAL_EMAIL_CONFIG_PATH = ROOT / "ml" / ".department_emails.local.json"
+_LOCAL_EMAIL_CONFIG_PATH = resolve_writable_runtime_path(
+    ROOT / "ml" / ".department_emails.local.json"
+)
 _LOCAL_CONFIG_LOCK = threading.Lock()
 
 
